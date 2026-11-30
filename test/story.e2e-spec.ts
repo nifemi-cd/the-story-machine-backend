@@ -11,6 +11,17 @@ describe('Stories (e2e)', () => {
   const api = () => request(testApp.app.getHttpServer());
   const missingId = new Types.ObjectId().toString();
 
+  // the first bytes of each image type, which is all the api checks
+  const png = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01,
+  ]);
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const webp = Buffer.concat([
+    Buffer.from('RIFF'),
+    Buffer.from([0x24, 0x00, 0x00, 0x00]),
+    Buffer.from('WEBPVP8 '),
+  ]);
+
   async function createStory(title = 'The Lighthouse Keeper') {
     const res = await api()
       .post('/api/v1/story')
@@ -265,7 +276,7 @@ describe('Stories (e2e)', () => {
   });
 
   describe('DELETE /api/v1/story/:id', () => {
-    it('deletes the story and its file', async () => {
+    it('deletes the story, its file and its images', async () => {
       const id = await createStory();
       await api()
         .put(`/api/v1/story/${id}/file`)
@@ -275,6 +286,15 @@ describe('Stories (e2e)', () => {
           contentType: 'text/plain',
         })
         .expect(200);
+      await api()
+        .post(`/api/v1/story/${id}/asset`)
+        .set('Authorization', auth)
+        .attach('file', png, {
+          filename: 'cover.png',
+          contentType: 'image/png',
+        })
+        .expect(201);
+      expect(testApp.storage.files.size).toBe(2);
 
       const res = await api()
         .delete(`/api/v1/story/${id}`)
@@ -369,6 +389,197 @@ describe('Stories (e2e)', () => {
     });
   });
 
+  describe('POST /api/v1/story/:id/asset', () => {
+    const uploadAsset = (
+      id: string,
+      content: Buffer,
+      contentType = 'image/png',
+      filename = 'image.png',
+    ) =>
+      api()
+        .post(`/api/v1/story/${id}/asset`)
+        .set('Authorization', auth)
+        .attach('file', content, { filename, contentType });
+
+    it.each([
+      ['png', png, 'image/png', 'png'],
+      ['jpeg', jpeg, 'image/jpeg', 'jpg'],
+      ['webp', webp, 'image/webp', 'webp'],
+    ])(
+      'stores a %s and returns its url in the images container',
+      async (_label, content, contentType, extension) => {
+        const id = await createStory();
+
+        const res = await uploadAsset(id, content, contentType).expect(201);
+
+        expect(res.body.message).toBe('Asset uploaded');
+        const { url } = res.body.data as { url: string };
+        expect(url).toMatch(
+          new RegExp(
+            `^https://fake\\.blob\\.local/images/${id}/[0-9a-f-]{36}\\.${extension}$`,
+          ),
+        );
+        const name = url.replace('https://fake.blob.local/images/', '');
+        expect(testApp.storage.files.get(name)).toEqual(content);
+      },
+    );
+
+    it('keeps every upload as its own asset', async () => {
+      const id = await createStory();
+
+      const first = await uploadAsset(id, png).expect(201);
+      const second = await uploadAsset(id, png).expect(201);
+
+      expect(first.body.data.url).not.toBe(second.body.data.url);
+      expect(testApp.storage.files.size).toBe(2);
+    });
+
+    it('does not send the list of assets back with the story', async () => {
+      const id = await createStory();
+      await uploadAsset(id, png).expect(201);
+
+      const res = await api().get(`/api/v1/story/${id}`).expect(200);
+
+      expect(res.body.data).not.toHaveProperty('assets');
+    });
+
+    it('rejects a request with no file', async () => {
+      const id = await createStory();
+
+      const res = await api()
+        .post(`/api/v1/story/${id}/asset`)
+        .set('Authorization', auth)
+        .expect(400);
+
+      expect(res.body.errors).toEqual([
+        expect.objectContaining({ field: 'file' }),
+      ]);
+    });
+
+    it.each([
+      ['a text file', Buffer.from('Once upon a time'), 'text/plain'],
+      [
+        'an html file labelled as image/png',
+        Buffer.from('<html><script>alert(1)</script></html>'),
+        'image/png',
+      ],
+    ])(
+      'rejects %s and stores nothing',
+      async (_label, content, contentType) => {
+        const id = await createStory();
+
+        const res = await uploadAsset(id, content, contentType).expect(400);
+
+        expect(res.body.errors).toEqual([
+          expect.objectContaining({ field: 'file' }),
+        ]);
+        expect(testApp.storage.files.size).toBe(0);
+      },
+    );
+
+    it('rejects an image larger than 5 MB', async () => {
+      const id = await createStory();
+      const big = Buffer.concat([png, Buffer.alloc(5 * 1024 * 1024)]);
+
+      await uploadAsset(id, big).expect(413);
+
+      expect(testApp.storage.files.size).toBe(0);
+    });
+
+    it('returns 404 and stores nothing for a story that does not exist', async () => {
+      await uploadAsset(missingId, png).expect(404);
+
+      expect(testApp.storage.files.size).toBe(0);
+    });
+  });
+
+  describe('DELETE /api/v1/story/:id/asset', () => {
+    // uploads a png to the story and returns its url
+    const uploadPng = async (id: string) => {
+      const res = await api()
+        .post(`/api/v1/story/${id}/asset`)
+        .set('Authorization', auth)
+        .attach('file', png, {
+          filename: 'image.png',
+          contentType: 'image/png',
+        })
+        .expect(201);
+      return res.body.data.url as string;
+    };
+    const deleteAsset = (id: string, url?: string) =>
+      api()
+        .delete(`/api/v1/story/${id}/asset`)
+        .set('Authorization', auth)
+        .query(url === undefined ? {} : { url });
+
+    it('deletes the image', async () => {
+      const id = await createStory();
+      const url = await uploadPng(id);
+
+      const res = await deleteAsset(id, url).expect(200);
+
+      expect(res.body).toEqual({
+        success: true,
+        message: 'Asset deleted',
+        data: null,
+      });
+      expect(testApp.storage.files.size).toBe(0);
+      // it's gone, so deleting it again finds nothing
+      await deleteAsset(id, url).expect(404);
+    });
+
+    it("keeps the story's other images", async () => {
+      const id = await createStory();
+      const first = await uploadPng(id);
+      const second = await uploadPng(id);
+
+      await deleteAsset(id, first).expect(200);
+
+      const name = second.replace('https://fake.blob.local/images/', '');
+      expect([...testApp.storage.files.keys()]).toEqual([name]);
+    });
+
+    it("returns 404 and keeps the file for another story's image", async () => {
+      const id = await createStory();
+      const otherId = await createStory('Another Story');
+      const url = await uploadPng(otherId);
+
+      const res = await deleteAsset(id, url).expect(404);
+
+      expect(res.body).toEqual({ success: false, message: 'Asset not found' });
+      expect(testApp.storage.files.size).toBe(1);
+    });
+
+    it('returns 404 for a url that is not an asset', async () => {
+      const id = await createStory();
+
+      await deleteAsset(
+        id,
+        `https://fake.blob.local/stories/drafts/${id}.txt`,
+      ).expect(404);
+    });
+
+    it.each([
+      ['a missing url', undefined],
+      ['something that is not a url', 'cover.png'],
+    ])('rejects %s with a field error', async (_label, url) => {
+      const id = await createStory();
+
+      const res = await deleteAsset(id, url).expect(400);
+
+      expect(res.body.errors).toEqual([
+        expect.objectContaining({ field: 'url' }),
+      ]);
+    });
+
+    it('returns 404 for a story that does not exist', async () => {
+      await deleteAsset(
+        missingId,
+        `https://fake.blob.local/images/${missingId}/x.png`,
+      ).expect(404);
+    });
+  });
+
   describe('GET /api/v1/story/:id/file', () => {
     it('sends the file as plain text, not wrapped in JSON', async () => {
       const id = await createStory();
@@ -428,36 +639,65 @@ describe('Stories (e2e)', () => {
           filename: 'draft.txt',
           contentType: 'text/plain',
         }),
+      'POST /story/:id/asset': api()
+        .post(`/api/v1/story/${storyId}/asset`)
+        .attach('file', png, {
+          filename: 'mine.png',
+          contentType: 'image/png',
+        }),
+      'DELETE /story/:id/asset': api()
+        .delete(`/api/v1/story/${storyId}/asset`)
+        .query({ url: `https://fake.blob.local/images/${storyId}/x.png` }),
+    });
+    const routes = [
+      'PATCH /story/:id',
+      'DELETE /story/:id',
+      'PUT /story/:id/file',
+      'POST /story/:id/asset',
+      'DELETE /story/:id/asset',
+    ] as const;
+
+    it.each(routes)('%s rejects another user with a 403', async (route) => {
+      const res = await writes()
+        [route].set('Authorization', graceAuth)
+        .expect(403);
+
+      expect(res.body).toEqual({
+        success: false,
+        message: 'Only the author can change this story',
+      });
     });
 
-    it.each(['PATCH /story/:id', 'DELETE /story/:id', 'PUT /story/:id/file'])(
-      '%s rejects another user with a 403',
-      async (route) => {
-        const res = await writes()
-          [route as keyof ReturnType<typeof writes>].set(
-            'Authorization',
-            graceAuth,
-          )
-          .expect(403);
-
-        expect(res.body).toEqual({
-          success: false,
-          message: 'Only the author can change this story',
-        });
-      },
-    );
-
-    it.each(['PATCH /story/:id', 'DELETE /story/:id', 'PUT /story/:id/file'])(
+    it.each(routes)(
       '%s rejects a request that is not logged in with a 401',
       async (route) => {
-        await writes()[route as keyof ReturnType<typeof writes>].expect(401);
+        await writes()[route].expect(401);
       },
     );
 
-    it('leaves the story and its file untouched', async () => {
-      await writes()['PATCH /story/:id'].set('Authorization', graceAuth);
-      await writes()['DELETE /story/:id'].set('Authorization', graceAuth);
-      await writes()['PUT /story/:id/file'].set('Authorization', graceAuth);
+    it("does not let them delete the author's image with its real url", async () => {
+      const upload = await api()
+        .post(`/api/v1/story/${storyId}/asset`)
+        .set('Authorization', auth)
+        .attach('file', png, {
+          filename: 'cover.png',
+          contentType: 'image/png',
+        })
+        .expect(201);
+
+      await api()
+        .delete(`/api/v1/story/${storyId}/asset`)
+        .set('Authorization', graceAuth)
+        .query({ url: upload.body.data.url as string })
+        .expect(403);
+
+      expect(testApp.storage.files.size).toBe(1);
+    });
+
+    it('leaves the story, its file and its images untouched', async () => {
+      for (const route of routes) {
+        await writes()[route].set('Authorization', graceAuth);
+      }
 
       const res = await api().get(`/api/v1/story/${storyId}`).expect(200);
       expect(res.body.data).toMatchObject({

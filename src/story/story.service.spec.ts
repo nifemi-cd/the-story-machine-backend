@@ -43,7 +43,12 @@ describe('StoryService', () => {
   const userModel = { exists: vi.fn(), findById: vi.fn() };
   const chapterModel = { deleteMany: vi.fn() };
   // fake storage so unit tests never upload anything to azure
-  const storage = { upload: vi.fn(), download: vi.fn(), delete: vi.fn() };
+  const storage = {
+    upload: vi.fn(),
+    download: vi.fn(),
+    delete: vi.fn(),
+    nameFromUrl: vi.fn(),
+  };
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -333,9 +338,13 @@ describe('StoryService', () => {
   describe('remove', () => {
     const id = new Types.ObjectId();
 
+    const assets = [`${id.toString()}/a.png`, `${id.toString()}/b.webp`];
+
     beforeEach(() => {
       storyModel.findById.mockReturnValue(storyFound({ _id: id }));
-      storyModel.findByIdAndDelete.mockReturnValue(execResolving({ _id: id }));
+      storyModel.findByIdAndDelete.mockReturnValue(
+        execResolving({ _id: id, assets }),
+      );
       chapterModel.deleteMany.mockReturnValue(execResolving({}));
     });
 
@@ -346,6 +355,13 @@ describe('StoryService', () => {
       expect(storage.delete).toHaveBeenCalledWith(
         `drafts/${id.toString()}.txt`,
       );
+    });
+
+    it("deletes each of the story's images from the assets bucket", async () => {
+      await service.remove(id, userId);
+
+      expect(storage.delete).toHaveBeenCalledWith(assets[0], 'assets');
+      expect(storage.delete).toHaveBeenCalledWith(assets[1], 'assets');
     });
 
     it.each([
@@ -429,6 +445,168 @@ describe('StoryService', () => {
 
       expect(error.getStatus()).toBe(status);
       expect(storage.upload).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('uploadAsset', () => {
+    const id = new Types.ObjectId();
+    // a png's first bytes, the service only looks at these
+    const pngBytes = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00,
+    ]);
+    const image = (buffer: Buffer, mimetype = 'image/png') =>
+      ({ buffer, mimetype }) as Express.Multer.File;
+    const url = 'https://example.blob.core.windows.net/images/x.png';
+    // <storyId>/<uuid>.png
+    const assetName = new RegExp(`^${id.toString()}/[0-9a-f-]{36}\\.png$`);
+
+    beforeEach(() => {
+      storyModel.findById.mockReturnValue(storyFound({ _id: id }));
+      storage.upload.mockResolvedValue(url);
+      storyModel.updateOne.mockReturnValue(execResolving({ matchedCount: 1 }));
+    });
+
+    it('uploads the image to the assets bucket, records it and returns its url', async () => {
+      await expect(
+        service.uploadAsset(id, userId, image(pngBytes)),
+      ).resolves.toEqual({ url });
+
+      expect(storage.upload).toHaveBeenCalledWith(
+        expect.stringMatching(assetName),
+        pngBytes,
+        'image/png',
+        'assets',
+      );
+      const name = storage.upload.mock.calls[0][0] as string;
+      expect(storyModel.updateOne).toHaveBeenCalledWith(
+        { _id: id },
+        { $push: { assets: name } },
+      );
+    });
+
+    it('takes the type from the bytes, not the type the client sent', async () => {
+      await service.uploadAsset(id, userId, image(pngBytes, 'image/jpeg'));
+
+      expect(storage.upload).toHaveBeenCalledWith(
+        expect.stringMatching(/\.png$/),
+        pngBytes,
+        'image/png',
+        'assets',
+      );
+    });
+
+    it('gives every upload a new name', async () => {
+      await service.uploadAsset(id, userId, image(pngBytes));
+      await service.uploadAsset(id, userId, image(pngBytes));
+
+      const [first, second] = storage.upload.mock.calls.map((c) => c[0]);
+      expect(first).not.toBe(second);
+    });
+
+    it.each([
+      ['no file is sent', undefined],
+      ['the file is plain text', image(Buffer.from('Once upon'), 'text/plain')],
+      [
+        'an html file is labelled image/png',
+        image(Buffer.from('<html><script></script></html>')),
+      ],
+    ])('throws a 400 naming the file field when %s', async (_, file) => {
+      const error = await errorFrom(service.uploadAsset(id, userId, file));
+
+      expect(error.getStatus()).toBe(400);
+      expect(error.errors?.[0].field).toBe('file');
+      expect(storage.upload).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a 404 when the story does not exist', null, 404],
+      [
+        'a 403 when someone else wrote the story',
+        { authorId: someoneElse },
+        403,
+      ],
+    ])('throws %s and uploads nothing', async (_label, found, status) => {
+      storyModel.findById.mockReturnValue(execResolving(found));
+
+      const error = await errorFrom(
+        service.uploadAsset(id, userId, image(pngBytes)),
+      );
+
+      expect(error.getStatus()).toBe(status);
+      expect(storage.upload).not.toHaveBeenCalled();
+    });
+
+    it('deletes the image again and throws a 404 if the story is deleted during the upload', async () => {
+      storyModel.updateOne.mockReturnValue(execResolving({ matchedCount: 0 }));
+
+      const error = await errorFrom(
+        service.uploadAsset(id, userId, image(pngBytes)),
+      );
+
+      expect(error.getStatus()).toBe(404);
+      const name = storage.upload.mock.calls[0][0] as string;
+      expect(storage.delete).toHaveBeenCalledWith(name, 'assets');
+    });
+  });
+
+  describe('deleteAsset', () => {
+    const id = new Types.ObjectId();
+    const name = `${id.toString()}/cover.png`;
+    const url = `https://example.blob.core.windows.net/images/${name}`;
+
+    beforeEach(() => {
+      storyModel.findById.mockReturnValue(
+        storyFound({ _id: id, assets: [name] }),
+      );
+      storage.nameFromUrl.mockReturnValue(name);
+      storyModel.updateOne.mockReturnValue(execResolving({}));
+    });
+
+    it('takes the image off the story, then deletes the file', async () => {
+      await expect(
+        service.deleteAsset(id, userId, url),
+      ).resolves.toBeUndefined();
+
+      expect(storage.nameFromUrl).toHaveBeenCalledWith(url, 'assets');
+      expect(storyModel.updateOne).toHaveBeenCalledWith(
+        { _id: id },
+        { $pull: { assets: name } },
+      );
+      expect(storage.delete).toHaveBeenCalledWith(name, 'assets');
+    });
+
+    it.each([
+      ['the url is not in the assets container', null],
+      ['the image belongs to another story', 'other-story/cover.png'],
+    ])(
+      'throws a 404 and deletes nothing when %s',
+      async (_label, foundName) => {
+        storage.nameFromUrl.mockReturnValue(foundName);
+
+        const error = await errorFrom(service.deleteAsset(id, userId, url));
+
+        expect(error.getStatus()).toBe(404);
+        expect(error.message).toBe('Asset not found');
+        expect(storyModel.updateOne).not.toHaveBeenCalled();
+        expect(storage.delete).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['a 404 when the story does not exist', null, 404],
+      [
+        'a 403 when someone else wrote the story',
+        { authorId: someoneElse, assets: [name] },
+        403,
+      ],
+    ])('throws %s and deletes nothing', async (_label, found, status) => {
+      storyModel.findById.mockReturnValue(execResolving(found));
+
+      const error = await errorFrom(service.deleteAsset(id, userId, url));
+
+      expect(error.getStatus()).toBe(status);
+      expect(storyModel.updateOne).not.toHaveBeenCalled();
+      expect(storage.delete).not.toHaveBeenCalled();
     });
   });
 

@@ -25,6 +25,19 @@ describe('StorySchema', () => {
     expect(json).not.toHaveProperty('__v');
   });
 
+  it('keeps asset names for cleanup but leaves them out of the json', () => {
+    const StoryModel = model(Story.name, StorySchema);
+    const story = new StoryModel({
+      authorId: new Types.ObjectId(),
+      title: 'The Lighthouse Keeper',
+      assets: ['story-1/cover.png'],
+    });
+
+    expect(story.assets).toEqual(['story-1/cover.png']);
+    expect(new StoryModel({ title: 'x' }).assets).toEqual([]);
+    expect(JSON.parse(JSON.stringify(story))).not.toHaveProperty('assets');
+  });
+
   it('stores characters without sub-document ids', () => {
     const StoryModel = model(Story.name, StorySchema);
     const story = new StoryModel({

@@ -78,6 +78,13 @@ export class Story {
   @Prop({ type: String, default: null })
   draftUrl: string | null;
 
+  // names of the uploaded images in the assets container, e.g.
+  // "<storyId>/<uuid>.png", so deleting the story can delete them too.
+  // names instead of urls since deleting a file needs its name.
+  // left out of responses, see toJSON below
+  @Prop({ type: [String], default: [] })
+  assets: string[];
+
   // set when published, goes back to null if it's moved back to draft
   @Prop({ type: Date, default: null })
   publishedAt: Date | null;
@@ -126,5 +133,14 @@ StorySchema.virtual('author', {
   justOne: true,
 });
 
-// virtuals: true so a populated author is sent back with the story
-StorySchema.set('toJSON', { versionKey: false, virtuals: true });
+// virtuals: true so a populated author is sent back with the story.
+// assets is only for cleaning up, the frontend gets each asset's url when
+// it's uploaded, so it's left out of responses
+StorySchema.set('toJSON', {
+  versionKey: false,
+  virtuals: true,
+  transform: (_doc, ret) => {
+    const { assets: _assets, ...rest } = ret;
+    return rest;
+  },
+});
