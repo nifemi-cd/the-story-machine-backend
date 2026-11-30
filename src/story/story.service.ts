@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types, type QueryFilter } from 'mongoose';
@@ -6,6 +7,7 @@ import type { PaginatedResult } from '../common/interfaces/api-response.interfac
 import { User } from '../user/entities/user.entity.js';
 import { Chapter } from '../chapter/entities/chapter.entity.js';
 import { StorageService } from '../storage/storage.service.js';
+import { detectImageType } from '../common/files/image-type.js';
 import type { CharacterDto } from './dto/character.dto.js';
 import { CreateStoryDto } from './dto/create-story.dto.js';
 import { ListStoriesQueryDto } from './dto/list-stories-query.dto.js';
@@ -138,9 +140,9 @@ export class StoryService {
     return updated;
   }
 
-  // deletes the story along with its chapters and file, returns nothing
+  // deletes the story along with its chapters, file and images, returns nothing
   // only the story's author can do this
-  // deletes the story first, so if cleaning up chapters or the file fails
+  // deletes the story first, so if cleaning up chapters or files fails
   // we're left with leftovers nobody can see instead of a broken story
   async remove(id: Types.ObjectId, userId: Types.ObjectId): Promise<void> {
     await this.findOwnStory(id, userId);
@@ -151,6 +153,79 @@ export class StoryService {
     }
     await this.chapterModel.deleteMany({ storyId: id }).exec();
     await this.storage.delete(draftFileName(id));
+    // storage.delete logs failures instead of throwing, so one stuck image
+    // can't stop the rest from being deleted
+    await Promise.all(
+      story.assets.map((name) => this.storage.delete(name, 'assets')),
+    );
+  }
+
+  // saves an image for the story and returns its url, which anyone can open
+  // only the story's author can do this
+  async uploadAsset(
+    id: Types.ObjectId,
+    userId: Types.ObjectId,
+    file?: Express.Multer.File,
+  ): Promise<{ url: string }> {
+    // the type comes from the file's first bytes, not the type the client
+    // sent, so a script or html file labelled image/png is turned away
+    const type = file && detectImageType(file.buffer);
+    if (!file || !type) {
+      throw AppException.badRequest('A PNG, JPEG or WebP image is required', [
+        {
+          field: 'file',
+          message: 'file must be a PNG, JPEG or WebP image',
+          success: false,
+        },
+      ]);
+    }
+    // check before uploading so we don't store images for stories that don't
+    // exist or that belong to someone else
+    await this.findOwnStory(id, userId);
+
+    // a new name every time so a story can have many images. the extension
+    // comes from the real type, never from the name the client sent
+    const name = `${id.toString()}/${randomUUID()}.${type.extension}`;
+    const url = await this.storage.upload(
+      name,
+      file.buffer,
+      type.mimeType,
+      'assets',
+    );
+    const { matchedCount } = await this.storyModel
+      .updateOne({ _id: id }, { $push: { assets: name } })
+      .exec();
+    // the story got deleted while the upload was running, remove the image
+    // again so it isn't left in storage with nothing pointing to it
+    if (matchedCount === 0) {
+      await this.storage.delete(name, 'assets');
+      throw AppException.notfound('Story not found');
+    }
+    return { url };
+  }
+
+  // deletes one of the story's images by its url, returns nothing
+  // only the story's author can do this
+  // takes it off the story first, so if deleting the file fails we're left
+  // with a leftover file nobody can see instead of a story with a broken image
+  async deleteAsset(
+    id: Types.ObjectId,
+    userId: Types.ObjectId,
+    url: string,
+  ): Promise<void> {
+    const story = await this.findOwnStory(id, userId);
+
+    // only images recorded on this story can be deleted here, so a url for
+    // another story's image, or any other file, is turned away
+    const name = this.storage.nameFromUrl(url, 'assets');
+    if (!name || !story.assets.includes(name)) {
+      throw AppException.notfound('Asset not found');
+    }
+
+    await this.storyModel
+      .updateOne({ _id: id }, { $pull: { assets: name } })
+      .exec();
+    await this.storage.delete(name, 'assets');
   }
 
   // saves the txt file to storage and returns the story with draftUrl set

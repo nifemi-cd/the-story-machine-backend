@@ -7,17 +7,23 @@ shared storytelling.
 
 ## Project overview
 
-The backend is built with NestJS and TypeScript. It currently provides:
+The backend is built with NestJS and TypeScript, stores its data in MongoDB and
+its files in Azure Blob Storage. All routes are under `/api/v1` and documented
+with Swagger at `/api/docs`. It currently provides:
 
-- A root greeting endpoint.
-- A versioned user API scaffold with create, list, read, update, and delete
-  routes.
-- MongoDB connection configuration through `MONGO_URI`.
-- Helmet security headers, CORS, and Pino-based application logging.
-
-The user service is currently a scaffold: its methods return placeholder
-messages rather than persisting user records. Interactive-story features are
-part of the product vision but are not implemented in this API yet.
+- **Users:** registering, public profiles, and listing and updating users
+  (listing every user is for admins only).
+- **Auth:** logging in with a JWT, the logged in user (`/auth/me`), and
+  forgot and reset password.
+- **Stories:** creating, listing, reading, updating, publishing and deleting
+  stories. Only a story's author can change it.
+- **Story files:** uploading and downloading a story's `.txt` draft, and
+  uploading and deleting PNG, JPEG and WebP images for a story, which the
+  frontend loads straight from their Azure url.
+- **Chapters:** adding, listing, reading, renaming and deleting a story's
+  chapters, and saving a chapter's script, returned in the story JSON format.
+- Helmet security headers, CORS, Pino logging, and one response format for
+  every success and error.
 
 ## Prerequisites
 
@@ -44,10 +50,21 @@ MONGO_URI = <uri>
 LOG_LEVEL = info
 AZURE_STORAGE_CONNECTION_STRING=<azure connection string>
 AZURE_STORAGE_CONTAINER=<azure container string>
+AZURE_STORAGE_ASSETS_CONTAINER=images
 JWT_SECRET=<long random string>
 JWT_EXPIRES_IN=3600
 PASSWORD_RESET_URL=http://localhost:4200/reset-password
 ```
+
+`AZURE_STORAGE_CONTAINER` (`stories` if left out) is a private container for
+story draft files, which are only read through the API.
+`AZURE_STORAGE_ASSETS_CONTAINER` (`images` if left out) holds the images
+uploaded with `POST /api/v1/story/:id/asset` (and removed with
+`DELETE /api/v1/story/:id/asset?url=<that url>`). The API returns each image's
+blob url for the frontend to load directly, so in Azure this container needs
+its access level set to **Blob** (anyone can read a file by its url, but not
+list the container). Both containers are created on startup if they're
+missing, but the API doesn't make the images one public itself.
 
 `JWT_SECRET` is required, the server won't start without it. `JWT_EXPIRES_IN`
 is how many seconds a login lasts (1 hour if left out), and
@@ -131,30 +148,39 @@ src/
     decorators/              @CurrentUser, the user JwtAuthGuard found, and @Roles, the roles a route needs
   mail/                      Sends emails for any feature (only logs them for now, no email service yet)
   story/                     Stories: create, list, get, update, publish and delete,
-                             plus uploading and downloading the .txt draft file
-    entities/                Story schema, with its characters and chapter order
-    dto/                     Create, update, list-query, character and response shapes
+                             plus the .txt draft file and the story's images
+    entities/                Story schema, with its characters, chapter order and image names
+    dto/                     Create, update, list-query, character, asset and response shapes
     enums/                   Story status (draft or published)
   chapter/                   Chapters of a story, returned in the story JSON format
     entities/                Chapter schema and the typed chapter script (lines, flags, variables)
     dto/                     Create, update, script and response shapes
     check-script.ts          Checks a script before saving: line ids, jumps, flags and characters
-  storage/                   Saves and loads files in Azure Blob Storage
+  storage/                   Saves, loads and deletes files in Azure Blob Storage, in a private
+                             container for drafts and a public one for images
   common/                    Shared by every feature
     decorators/              @ResponseMessage, the message sent with a successful response
     dto/                     Pagination query (page, limit)
     exceptions/              AppException, for errors that name the fields at fault
+    files/                   Works out an image's real type from its first bytes
     filters/                 Turns every error into { success: false, message, errors }
     interceptors/            Wraps every success in { success: true, message, data }
     interfaces/              The response and error types
     logger/                  Pino logging setup
     pipes/                   Request validation and MongoDB id checking
     swagger/                 Decorators that describe responses and id params in Swagger
-test/
-  app.e2e-spec.ts            End-to-end test of the whole app (needs MongoDB)
+test/                        End-to-end tests of the whole app, one file per feature
+  app.e2e-spec.ts            The root route
+  auth.e2e-spec.ts           Login, /me, forgot and reset password
+  user.e2e-spec.ts           Users and public profiles
+  story.e2e-spec.ts          Stories, their draft file and images
+  chapter.e2e-spec.ts        Chapters and their scripts
+  support/                   Starts the app with an in-memory MongoDB and fake storage and email,
+                             and signs up and logs in test users
   fixtures/                  Example stories from our story JSON docs, used as test data
-docs/                        Vision statement and sprint deliverables
-.github/workflows/ci.yml     CI: lint, format check, tests, build, security audit
+docs/                        Vision statement, sprint deliverables and regression testing
+.github/workflows/ci.yml     CI: lint, format check, type check, tests with coverage, build, security audit
+.github/workflows/cd.yml     CD: after CI passes on main, deploys to Azure and smoke tests the live API
 Dockerfile                   Container image for deployment
 ```
 
@@ -163,6 +189,7 @@ Dockerfile                   Container image for deployment
 - [Vision statement](./docs/vision.md)
 - [Sprint 0 deliverables](./docs/sprint0.md)
 - [Sprint 1 deliverables](./docs/sprint1.md)
+- [Regression testing and known testing gaps](./docs/regression-testing.md)
 
 ## Group members
 

@@ -12,11 +12,11 @@ This runs both groups of tests together and produces one coverage report:
 
 | Group     | Files | Tests   | What it checks                                                                                                                                                                                 |
 | --------- | ----- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unit      | 25    | 208     | One service, controller, guard, DTO or schema at a time, with MongoDB, Azure and email replaced by mocks                                                                                        |
-| End-to-end | 5    | 111     | The whole app started the way it runs in production, sent real HTTP requests to every route, against a throwaway in-memory MongoDB with fake file storage and email (`test/support/`)             |
-| **Total** | **30** | **319** |                                                                                                                                                                                                |
+| Unit      | 26    | 244     | One service, controller, guard, DTO or schema at a time, with MongoDB, Azure and email replaced by mocks                                                                                        |
+| End-to-end | 5    | 133     | The whole app started the way it runs in production, sent real HTTP requests to every route, against a throwaway in-memory MongoDB with fake file storage and email (`test/support/`)             |
+| **Total** | **31** | **377** |                                                                                                                                                                                                |
 
-The end-to-end tests cover auth (login, `/me`, forgot and reset password), users, stories, chapters and the root route. Across them, they check the error cases as well as the happy path: invalid ids (400), not logged in (401), someone else's story or chapter, or a non-admin on an admin route (403), missing records (404) and fields a client isn't allowed to send.
+The end-to-end tests cover auth (login, `/me`, forgot and reset password), users, stories (including uploading and deleting their images), chapters and the root route. Across them, they check the error cases as well as the happy path: invalid ids (400), not logged in (401), someone else's story or chapter, or a non-admin on an admin route (403), missing records (404) and fields a client isn't allowed to send.
 
 In CI, the regression suite runs together with the other checks that catch regressions: lint, format check, type check (`tsc`), the production build and `npm audit`.
 
@@ -24,7 +24,7 @@ In CI, the regression suite runs together with the other checks that catch regre
 
 We run **every test, every time**, instead of picking a subset based on what changed. We chose this because:
 
-- **It's fast.** The full suite takes about **25–30 seconds**, so there's no real time to save by skipping tests.
+- **It's fast.** The full suite takes about **35 seconds**, so there's no real time to save by skipping tests.
 - **Picking a subset is risky in our code.** Many of our routes share code: the response wrapper, the exception filter, the auth and role guards and the validation pipes. A change to one file can break routes that don't look related. Running everything means we don't have to predict which tests a change could affect.
 - **The end-to-end tests need no setup.** They start their own MongoDB and replace Azure and email with fakes, so they need no secrets or internet and can run on every CI run like the unit tests.
 
@@ -45,7 +45,7 @@ We run **every test, every time**, instead of picking a subset based on what cha
 
 ## 4 How long it takes
 
-- **Regression suite alone:** about **25–30 seconds** on a laptop (`npm run test:cov`: 319 tests in 30 files). The tests run in parallel, so the total test time (about 75–85 seconds) is spread across several CPU cores. The first run on a new machine is slower because it has to download the in-memory MongoDB binary.
+- **Regression suite alone:** about **35 seconds** on a laptop (`npm run test:cov`: 377 tests in 31 files). The tests run in parallel, so the total test time (about 85 seconds) is spread across several CPU cores. The first run on a new machine is slower because it has to download the in-memory MongoDB binary.
 - **Full CI job on GitHub Actions** (install, lint, format, type check, tests, build, audit): about 2 minutes per run, show on each run on the [Actions page](https://github.com/nifemi-cd/the-story-machine-backend/actions/workflows/ci.yml).
 
 Since a full CI run takes about 2 minutes, running the whole suite on every pull request costs us very little. If the suite grows enough to slow down reviews, we plan to run only the fast unit tests on every PR update and keep the full suite for merges into develop, staging and main.
@@ -60,8 +60,8 @@ Since a full CI run takes about 2 minutes, running the whole suite on every pull
 
 ## 6 Recent results
 
-- **Latest local run (20/11/2026):** 30 test files, **319 / 319 tests passed** in 24.9 s.
-- **Latest CI run:** [CI run](https://github.com/nifemi-cd/the-story-machine-backend/actions/runs/44798324806). All checks passed, with the coverage table on its summary page.
+- **Latest local run (30/11/2026):** 31 test files, **377 / 377 tests passed** in 36.6 s.
+- **Latest CI run:** [CI run](https://github.com/nifemi-cd/the-story-machine-backend/actions/runs/44798324806) (before the story image routes were added). All checks passed, with the coverage table on its summary page. TODO: replace with the CI run for the image routes PR.
 
 Every CI run now posts its **coverage table on the run's summary page**, and the full HTML coverage report can be downloaded from that run as the `coverage-report` artifact (kept for 30 days). Each run has its own evidence; nobody has to copy numbers in by hand.
 
@@ -71,15 +71,15 @@ Coverage counts every file in `src/`, including files no test loads, so the perc
 
 | Metric     | Covered   | %          |
 | ---------- | --------- | ---------- |
-| Lines      | 630 / 637 | **98.9%**  |
-| Statements | 645 / 655 | **98.5%**  |
-| Functions  | 169 / 173 | **97.7%**  |
-| Branches   | 264 / 306 | **86.3%**  |
+| Lines      | 675 / 682 | **99.0%**  |
+| Statements | 690 / 700 | **98.6%**  |
+| Functions  | 180 / 184 | **97.8%**  |
+| Branches   | 297 / 339 | **87.6%**  |
 
 **What the numbers mean:**
 
 - **Almost all of our own logic runs in at least one test.** Only 7 lines in the whole backend never run, and every route is exercised end to end, including its error cases.
-- **Branch coverage (86%) is lower, but mostly not because of missing tests.** Most of the uncovered "branches" are in DTOs, schemas and classes marked `@Injectable()`, which show exactly 50% branches. These aren't `if` statements we wrote; they're extra code TypeScript generates for decorators, which no test can reach in a meaningful way.
+- **Branch coverage (88%) is lower, but mostly not because of missing tests.** Most of the uncovered "branches" are in DTOs, schemas and classes marked `@Injectable()`, which show exactly 50% branches. These aren't `if` statements we wrote; they're extra code TypeScript generates for decorators, which no test can reach in a meaningful way.
 - **The real untested lines are mostly code that's hard to trigger on purpose:**
   - `all-exceptions.filter.ts` and `response.interceptor.ts`: the "not an HTTP request" check. We only serve HTTP right now (no websockets or queues), so this can't happen yet.
   - `story.service.ts`: two "story not found" checks for when a story is deleted *while* another request is deleting it or uploading its draft. These cover race conditions that a normal test doesn't create.
@@ -90,7 +90,9 @@ Coverage counts every file in `src/`, including files no test loads, so the perc
 
 | Gap | Why it matters | Why it isn't tested yet | Next step |
 | --- | -------------- | ----------------------- | --------- |
-| **Real Azure Blob Storage** | Story drafts are stored there. A wrong container name, permission or SDK change would only show up in production. | Tests use a mock (unit) or an in-memory fake (`fake-storage.service.ts`, e2e) so they need no secrets or internet. | Run the storage tests against **Azurite** (Microsoft's local Azure Storage emulator) as a Docker service in CI. |
+| **Real Azure Blob Storage** | Story drafts and story images are stored there. A wrong container name, permission or SDK change would only show up in production. The images container also has to stay publicly readable (and the drafts one private), which is set in Azure, not in our code. | Tests use a mock (unit) or an in-memory fake (`fake-storage.service.ts`, e2e) so they need no secrets or internet. | Run the storage tests against **Azurite** (Microsoft's local Azure Storage emulator) as a Docker service in CI, and add a check after deploy that an image url opens without a login and a draft url doesn't. |
+| **Who can read drafts** | Anyone can list, open and download another author's draft stories, since the read routes don't need a login. | Our tests check who can *change* a story (401/403), but nothing checks who can *read* a draft, so this went unnoticed. | Only show drafts to their author (an optional login guard on the read routes), with tests that other users get a 403 or 404. |
+| **Real image files** | Story images are checked by their first bytes only. A file with a valid PNG, JPEG or WebP header but broken data after it would still be accepted. | The tests use small made up buffers with just the right header, which is all the check looks at. | Decide whether a header check is enough. If not, decode the image on upload (e.g. with `sharp`) and test with real image files. |
 | **Sending real email** | Password reset depends on the email reaching the user. | We don't have an email provider yet: `MailService` only logs the email, and tests use `fake-mail.service.ts`. | Once we choose a provider, add a test that sends through its sandbox or test mode. |
 | **Frontend and backend together** | Each side tests against its own idea of the other. If the frontend and backend drift apart, both test suites can still pass. | The frontend mocks the API; the backend checks the story JSON format against shared example fixtures (`test/fixtures/`), which only covers that format. | Add browser tests (e.g. Playwright) that run the real frontend against a running backend. |
 | **Production MongoDB** | The in-memory MongoDB may be a different version from production and can behave differently (e.g. indexes, unique constraints under load). | An in-memory database keeps tests fast and isolated, with no shared state. | Pin the in-memory MongoDB version to match production. |

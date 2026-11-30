@@ -28,6 +28,8 @@ import { CreateStoryDto } from './dto/create-story.dto.js';
 import { UpdateStoryDto } from './dto/update-story.dto.js';
 import { ListStoriesQueryDto } from './dto/list-stories-query.dto.js';
 import { StoryResponseDto } from './dto/story-response.dto.js';
+import { AssetResponseDto } from './dto/asset-response.dto.js';
+import { DeleteAssetQueryDto } from './dto/delete-asset-query.dto.js';
 import { ResponseMessage } from '../common/decorators/response-message.decorator.js';
 import { ParseObjectIdPipe } from '../common/pipes/parse-object-id.pipe.js';
 import {
@@ -41,6 +43,8 @@ import type { UserDocument } from '../user/entities/user.entity.js';
 
 // 10 MB
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
+// 5 MB, plenty for an image on a story page
+const MAX_ASSET_SIZE = 5 * 1024 * 1024;
 
 @ApiTags('Stories')
 @Controller({ path: 'story', version: '1' })
@@ -179,6 +183,73 @@ export class StoryController {
     @UploadedFile() file?: Express.Multer.File,
   ) {
     return this.storyService.uploadFile(id, user._id, file);
+  }
+
+  // uploads an image for the story and returns its public url, author only
+  // a new asset every time, nothing is replaced
+  // the guard runs before the interceptor, so a request that isn't logged in
+  // is turned away before the image is read
+  @Post(':id/asset')
+  @UseGuards(JwtAuthGuard)
+  @ResponseMessage('Asset uploaded')
+  @ApiBearerAuth()
+  // multer reads the "file" field into memory and sends back a 413 if it's too big
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: MAX_ASSET_SIZE } }),
+  )
+  @ApiOperation({
+    summary: 'Upload an image for the story',
+    description:
+      "Saves a PNG, JPEG or WebP image of up to 5 MB and returns its url. The type is checked from the file's contents, not the type sent with it. Anyone with the url can open the image. Only the author can do this.",
+  })
+  @ApiObjectIdParam('Story')
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
+  @ApiEnvelope(AssetResponseDto, { status: 201, description: 'Asset uploaded' })
+  @ApiError(
+    400,
+    'Invalid id, or the file is missing or not a PNG, JPEG or WebP',
+  )
+  @ApiError(401, 'Login required')
+  @ApiError(403, 'Only the author can change this story')
+  @ApiError(404, 'Story not found')
+  @ApiError(413, 'File is larger than 5 MB')
+  uploadAsset(
+    @Param('id', ParseObjectIdPipe) id: Types.ObjectId,
+    @CurrentUser() user: UserDocument,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    return this.storyService.uploadAsset(id, user._id, file);
+  }
+
+  // deletes one of the story's images by the url the upload returned, author only
+  @Delete(':id/asset')
+  @UseGuards(JwtAuthGuard)
+  @ResponseMessage('Asset deleted')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Delete an image from the story',
+    description:
+      'Deletes the image with this url. The url has to be one that POST /story/:id/asset returned for this story. Only the author can do this.',
+  })
+  @ApiObjectIdParam('Story')
+  @ApiEnvelope(null, { description: 'Asset deleted' })
+  @ApiError(400, 'Invalid id, or url is missing or not a url')
+  @ApiError(401, 'Login required')
+  @ApiError(403, 'Only the author can change this story')
+  @ApiError(404, 'Story not found, or this story has no image with that url')
+  deleteAsset(
+    @Param('id', ParseObjectIdPipe) id: Types.ObjectId,
+    @CurrentUser() user: UserDocument,
+    @Query() query: DeleteAssetQueryDto,
+  ) {
+    return this.storyService.deleteAsset(id, user._id, query.url);
   }
 
   // returns the raw file instead of json, the response interceptor skips StreamableFile
