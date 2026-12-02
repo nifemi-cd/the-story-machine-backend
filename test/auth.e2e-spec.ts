@@ -140,7 +140,7 @@ describe('Auth (e2e)', () => {
         message: 'If that email is registered, a reset link has been sent',
         data: null,
       });
-      expect(testApp.mail.sent).toHaveLength(0);
+      expect(testApp.mail.lastTo('nobody@example.com')).toBeUndefined();
     });
   });
 

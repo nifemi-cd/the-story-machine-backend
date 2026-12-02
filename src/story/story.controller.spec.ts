@@ -7,6 +7,7 @@ import { Story } from './entities/story.entity.js';
 import { User } from '../user/entities/user.entity.js';
 import { Chapter } from '../chapter/entities/chapter.entity.js';
 import { Comment } from '../comment/entities/comment.entity.js';
+import { MailService } from '../mail/mail.service.js';
 import { StorageService } from '../storage/storage.service.js';
 
 describe('StoryController', () => {
@@ -22,6 +23,7 @@ describe('StoryController', () => {
         { provide: getModelToken(Chapter.name), useValue: {} },
         { provide: getModelToken(Comment.name), useValue: {} },
         { provide: StorageService, useValue: {} },
+        { provide: MailService, useValue: {} },
         // JwtAuthGuard on the write routes needs it
         { provide: JwtService, useValue: {} },
       ],

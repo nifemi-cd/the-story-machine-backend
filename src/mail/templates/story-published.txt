@@ -1,0 +1,6 @@
+Congratulations, {{username}}!
+
+Your story "{{title}}" is now published on The Story Machine. Readers can now find it, make their own choices in it and leave comments.
+
+Happy writing,
+The Story Machine

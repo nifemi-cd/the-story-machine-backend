@@ -7,6 +7,7 @@ import { User, UserSchema } from '../user/entities/user.entity.js';
 import { Chapter, ChapterSchema } from '../chapter/entities/chapter.entity.js';
 import { Comment, CommentSchema } from '../comment/entities/comment.entity.js';
 import { StorageModule } from '../storage/storage.module.js';
+import { MailModule } from '../mail/mail.module.js';
 import { AuthModule } from '../auth/auth.module.js';
 
 @Module({
@@ -20,6 +21,8 @@ import { AuthModule } from '../auth/auth.module.js';
       { name: Comment.name, schema: CommentSchema },
     ]),
     StorageModule,
+    // sends the story published email
+    MailModule,
     // for JwtAuthGuard, creating and changing stories needs a login
     AuthModule,
   ],

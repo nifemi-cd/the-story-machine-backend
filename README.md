@@ -56,6 +56,9 @@ AZURE_STORAGE_ASSETS_CONTAINER=images
 JWT_SECRET=<long random string>
 JWT_EXPIRES_IN=3600
 PASSWORD_RESET_URL=http://localhost:4200/reset-password
+BREVO_API_KEY=
+BREVO_SENDER_EMAIL=
+BREVO_SENDER_NAME=The Story Machine
 ```
 
 `AZURE_STORAGE_CONTAINER` (`stories` if left out) is a private container for
@@ -70,9 +73,17 @@ missing, but the API doesn't make the images one public itself.
 
 `JWT_SECRET` is required, the server won't start without it. `JWT_EXPIRES_IN`
 is how many seconds a login lasts (1 hour if left out), and
-`PASSWORD_RESET_URL` is the frontend page the reset link points to. There's no
-email service yet, so outside production the reset link is printed in the
-server logs instead of being emailed.
+`PASSWORD_RESET_URL` is the frontend page the reset link points to.
+
+Emails (welcome, password reset and story published) are sent through
+[Brevo](https://www.brevo.com) once `BREVO_API_KEY` and `BREVO_SENDER_EMAIL`
+are set. Without them nothing is sent, and outside production the email,
+including the reset link, is printed in the server logs instead.
+`BREVO_SENDER_EMAIL` has to be a sender verified in Brevo, and
+`BREVO_SENDER_NAME` is the name shown with it (`The Story Machine` if left
+out). Brevo sends the links in emails, including the reset link, through its
+own click tracking redirect, which can't be turned off on its lower plans. An
+email that fails to send is logged as an error and never fails the request.
 
 Start the app in watch mode:
 
@@ -157,7 +168,9 @@ src/
     dto/                     Login, forgot-password, reset-password and response shapes
     guards/                  JwtAuthGuard (needs a valid login token) and RolesGuard (needs a role from @Roles)
     decorators/              @CurrentUser, the user JwtAuthGuard found, and @Roles, the roles a route needs
-  mail/                      Sends emails for any feature (only logs them for now, no email service yet)
+  mail/                      Sends emails for any feature through Brevo (only logs them if it isn't set up)
+    mail-templates.ts        Lists each email with its subject and values, and fills in its template
+    templates/               Each email as .html and .txt with {{key}} placeholders, plus the shared layout.html
   story/                     Stories: create, list, get, update, publish and delete,
                              plus the .txt draft file and the story's images
     entities/                Story schema, with its characters, chapter order and image names

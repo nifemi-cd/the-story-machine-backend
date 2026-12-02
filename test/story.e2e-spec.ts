@@ -238,6 +238,29 @@ describe('Stories (e2e)', () => {
       });
     });
 
+    it('emails the author once when the story is published', async () => {
+      const id = await createStory();
+      // drop the welcome email from signing up
+      testApp.mail.sent.splice(0);
+
+      for (const status of ['published', 'published', 'draft']) {
+        await api()
+          .patch(`/api/v1/story/${id}`)
+          .set('Authorization', auth)
+          .send({ status })
+          .expect(200);
+      }
+
+      expect(testApp.mail.sent).toEqual([
+        {
+          to: 'ada_writes@example.com',
+          subject: 'Your story has been published',
+          text: expect.stringContaining('"The Lighthouse Keeper"'),
+          html: expect.stringContaining('The Lighthouse Keeper'),
+        },
+      ]);
+    });
+
     it('sets publishedAt when published and clears it when moved back to draft', async () => {
       const id = await createStory();
 
