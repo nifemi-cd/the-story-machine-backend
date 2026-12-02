@@ -6,6 +6,9 @@ RUN npm ci
 
 COPY . .
 RUN npm run build
+# the build copies the email templates to dist (assets in nest-cli.json). fail
+# here if it didn't, instead of deploying an image that can't start
+RUN test -f dist/mail/templates/layout.html
 
 FROM node:26-alpine
 WORKDIR /app

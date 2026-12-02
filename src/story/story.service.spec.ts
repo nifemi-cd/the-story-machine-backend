@@ -2,7 +2,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
 import { AppException } from '../common/exceptions/app.exception.js';
-import { User } from '../user/entities/user.entity.js';
+import { MailService } from '../mail/mail.service.js';
+import { User, type UserDocument } from '../user/entities/user.entity.js';
 import { Chapter } from '../chapter/entities/chapter.entity.js';
 import { Comment } from '../comment/entities/comment.entity.js';
 import { StorageService } from '../storage/storage.service.js';
@@ -20,6 +21,11 @@ describe('StoryService', () => {
   const authorId = new Types.ObjectId().toString();
   // the logged in user, who wrote the stories below unless a test says otherwise
   const userId = new Types.ObjectId(authorId);
+  const user = {
+    _id: userId,
+    username: 'ada_writes',
+    email: 'ada@example.com',
+  } as UserDocument;
   const someoneElse = new Types.ObjectId();
   // find() is chained (sort, skip, limit, populate) so each step returns the same mock
   const query = {
@@ -52,6 +58,8 @@ describe('StoryService', () => {
     nameFromUrl: vi.fn(),
   };
 
+  const mailService = { sendTemplate: vi.fn() };
+
   beforeEach(async () => {
     vi.clearAllMocks();
     storyModel.create.mockImplementation((doc: object) =>
@@ -67,6 +75,7 @@ describe('StoryService', () => {
         { provide: getModelToken(Chapter.name), useValue: chapterModel },
         { provide: getModelToken(Comment.name), useValue: commentModel },
         { provide: StorageService, useValue: storage },
+        { provide: MailService, useValue: mailService },
       ],
     }).compile();
 
@@ -247,7 +256,7 @@ describe('StoryService', () => {
 
     it('applies only the sent fields and returns the updated story', async () => {
       await expect(
-        service.update(id, userId, { title: 'New', description: undefined }),
+        service.update(id, user, { title: 'New', description: undefined }),
       ).resolves.toBe(updated);
 
       expect(storyModel.findByIdAndUpdate).toHaveBeenCalledWith(
@@ -262,7 +271,7 @@ describe('StoryService', () => {
         storyFound({ authorId: someoneElse }),
       );
 
-      const error = await errorFrom(service.update(id, userId, { title: 'X' }));
+      const error = await errorFrom(service.update(id, user, { title: 'X' }));
 
       expect(error).toBeInstanceOf(AppException);
       expect(error.getStatus()).toBe(403);
@@ -270,7 +279,7 @@ describe('StoryService', () => {
     });
 
     it('replaces the characters, adding the default emotion', async () => {
-      await service.update(id, userId, {
+      await service.update(id, user, {
         characters: [{ name: 'Dave', emotions: [{ emotion: 'angry' }] }],
       });
 
@@ -288,13 +297,18 @@ describe('StoryService', () => {
       });
     });
 
-    it('sets publishedAt when a draft is published', async () => {
-      await service.update(id, userId, { status: StoryStatus.Published });
+    it('sets publishedAt and emails the author when a draft is published', async () => {
+      await service.update(id, user, { status: StoryStatus.Published });
 
       expect(sentChanges()).toEqual({
         status: StoryStatus.Published,
         publishedAt: expect.any(Date),
       });
+      expect(mailService.sendTemplate).toHaveBeenCalledExactlyOnceWith(
+        user.email,
+        'story-published',
+        { username: user.username, title: 'New' },
+      );
     });
 
     it('clears publishedAt when a story goes back to draft', async () => {
@@ -302,12 +316,13 @@ describe('StoryService', () => {
         storyFound({ status: StoryStatus.Published }),
       );
 
-      await service.update(id, userId, { status: StoryStatus.Draft });
+      await service.update(id, user, { status: StoryStatus.Draft });
 
       expect(sentChanges()).toEqual({
         status: StoryStatus.Draft,
         publishedAt: null,
       });
+      expect(mailService.sendTemplate).not.toHaveBeenCalled();
     });
 
     it('keeps the original publishedAt when re-sending the same status', async () => {
@@ -315,15 +330,16 @@ describe('StoryService', () => {
         storyFound({ status: StoryStatus.Published }),
       );
 
-      await service.update(id, userId, { status: StoryStatus.Published });
+      await service.update(id, user, { status: StoryStatus.Published });
 
       expect(sentChanges()).toEqual({});
+      expect(mailService.sendTemplate).not.toHaveBeenCalled();
     });
 
     it('throws a 404 when the story does not exist', async () => {
       storyModel.findById.mockReturnValue(execResolving(null));
 
-      const error = await errorFrom(service.update(id, userId, { title: 'X' }));
+      const error = await errorFrom(service.update(id, user, { title: 'X' }));
 
       expect(error.getStatus()).toBe(404);
       expect(storyModel.findByIdAndUpdate).not.toHaveBeenCalled();
@@ -332,7 +348,7 @@ describe('StoryService', () => {
     it('throws a 404 when the story is deleted while updating', async () => {
       storyModel.findByIdAndUpdate.mockReturnValue(execResolving(null));
 
-      const error = await errorFrom(service.update(id, userId, { title: 'X' }));
+      const error = await errorFrom(service.update(id, user, { title: 'X' }));
 
       expect(error.getStatus()).toBe(404);
     });

@@ -107,7 +107,7 @@ export class StoryController {
   @ApiOperation({
     summary: 'Update a story',
     description:
-      'Send only the fields to change. Setting status publishes or unpublishes the story. Only the author can do this.',
+      'Send only the fields to change. Setting status publishes or unpublishes the story, and publishing it emails the author. Only the author can do this.',
   })
   @ApiObjectIdParam('Story')
   @ApiEnvelope(StoryResponseDto, { description: 'Story updated' })
@@ -120,7 +120,7 @@ export class StoryController {
     @CurrentUser() user: UserDocument,
     @Body() updateStoryDto: UpdateStoryDto,
   ) {
-    return this.storyService.update(id, user._id, updateStoryDto);
+    return this.storyService.update(id, user, updateStoryDto);
   }
 
   // deletes a story, returns nothing. author only

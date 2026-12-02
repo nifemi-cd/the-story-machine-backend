@@ -4,7 +4,8 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types, type QueryFilter } from 'mongoose';
 import { AppException } from '../common/exceptions/app.exception.js';
 import type { PaginatedResult } from '../common/interfaces/api-response.interface.js';
-import { User } from '../user/entities/user.entity.js';
+import { MailService } from '../mail/mail.service.js';
+import { User, type UserDocument } from '../user/entities/user.entity.js';
 import { Chapter } from '../chapter/entities/chapter.entity.js';
 import { Comment } from '../comment/entities/comment.entity.js';
 import { StorageService } from '../storage/storage.service.js';
@@ -34,6 +35,7 @@ export class StoryService {
     @InjectModel(Chapter.name) private readonly chapterModel: Model<Chapter>,
     @InjectModel(Comment.name) private readonly commentModel: Model<Comment>,
     private readonly storage: StorageService,
+    private readonly mailService: MailService,
   ) {}
 
   // creates a draft story written by this user and returns it
@@ -108,13 +110,14 @@ export class StoryService {
   }
 
   // updates the fields that were sent and returns the updated story
+  // emails the author when this publishes it
   // only the story's author can do this
   async update(
     id: Types.ObjectId,
-    userId: Types.ObjectId,
+    user: UserDocument,
     updateStoryDto: UpdateStoryDto,
   ): Promise<StoryDocument> {
-    const story = await this.findOwnStory(id, userId);
+    const story = await this.findOwnStory(id, user._id);
 
     const { characters, status, ...fields } = updateStoryDto;
     const changes: Record<string, unknown> = withoutUndefined(fields);
@@ -138,6 +141,16 @@ export class StoryService {
     // could happen if the story got deleted after we found it above
     if (!updated) {
       throw AppException.notfound('Story not found');
+    }
+
+    // changes.status is only set when the status is different, so re-sending
+    // "published" doesn't email the author again
+    if (changes.status === StoryStatus.Published) {
+      // not awaited so publishing doesn't wait for the email
+      void this.mailService.sendTemplate(user.email, 'story-published', {
+        username: user.username,
+        title: updated.title,
+      });
     }
     return updated;
   }

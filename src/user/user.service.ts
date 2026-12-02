@@ -5,6 +5,7 @@ import { Model, Types } from 'mongoose';
 import { PaginationQueryDto } from '../common/dto/pagination-query.dto.js';
 import { AppException } from '../common/exceptions/app.exception.js';
 import type { PaginatedResult } from '../common/interfaces/api-response.interface.js';
+import { MailService } from '../mail/mail.service.js';
 import { CreateUserDto } from './dto/create-user.dto.js';
 import { UpdateUserDto } from './dto/update-user.dto.js';
 import {
@@ -47,9 +48,11 @@ function isDuplicateKeyError(
 export class UserService {
   constructor(
     @InjectModel(User.name) private readonly userModel: Model<User>,
+    private readonly mailService: MailService,
   ) {}
 
-  // signs up a new user and returns them, the password gets hashed first
+  // signs up a new user, emails them a welcome and returns them
+  // the password gets hashed first
   async create(createUserDto: CreateUserDto): Promise<UserDocument> {
     // the DTO already trimmed these and lowercased the email
     const { password, ...profile } = createUserDto;
@@ -58,8 +61,9 @@ export class UserService {
 
     const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
 
+    let user: UserDocument;
     try {
-      return await this.userModel.create({
+      user = await this.userModel.create({
         ...profile,
         displayName: profile.displayName ?? profile.username,
         passwordHash,
@@ -74,6 +78,14 @@ export class UserService {
       }
       throw error;
     }
+
+    // not awaited so signing up doesn't wait for the email.
+    // uses the username because it can only have letters, numbers and
+    // underscores. a displayName could be used to send someone else a link
+    void this.mailService.sendTemplate(user.email, 'welcome', {
+      username: user.username,
+    });
+    return user;
   }
 
   // returns one page of users, newest first, plus the pagination info
