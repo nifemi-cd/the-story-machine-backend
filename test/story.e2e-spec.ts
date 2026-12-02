@@ -592,7 +592,10 @@ describe('Stories (e2e)', () => {
         })
         .expect(200);
 
-      const res = await api().get(`/api/v1/story/${id}/file`).expect(200);
+      const res = await api()
+        .get(`/api/v1/story/${id}/file`)
+        .set('Authorization', auth)
+        .expect(200);
 
       expect(res.headers['content-type']).toBe('text/plain; charset=utf-8');
       expect(res.headers['content-disposition']).toBe(
@@ -604,7 +607,10 @@ describe('Stories (e2e)', () => {
     it('returns 404 when the story has no file yet', async () => {
       const id = await createStory();
 
-      const res = await api().get(`/api/v1/story/${id}/file`).expect(404);
+      const res = await api()
+        .get(`/api/v1/story/${id}/file`)
+        .set('Authorization', auth)
+        .expect(404);
 
       expect(res.body).toEqual({
         success: false,
@@ -613,7 +619,39 @@ describe('Stories (e2e)', () => {
     });
 
     it('returns 404 for a story that does not exist', async () => {
-      await api().get(`/api/v1/story/${missingId}/file`).expect(404);
+      await api()
+        .get(`/api/v1/story/${missingId}/file`)
+        .set('Authorization', auth)
+        .expect(404);
+    });
+
+    it('is only for the author, even when the story is published', async () => {
+      const id = await createStory();
+      const { auth: graceAuth } = await signUpAndLogin(testApp, 'grace');
+      await api()
+        .put(`/api/v1/story/${id}/file`)
+        .set('Authorization', auth)
+        .attach('file', Buffer.from('Once upon a time...'), {
+          filename: 'draft.txt',
+          contentType: 'text/plain',
+        })
+        .expect(200);
+      await api()
+        .patch(`/api/v1/story/${id}`)
+        .set('Authorization', auth)
+        .send({ status: 'published' })
+        .expect(200);
+
+      await api().get(`/api/v1/story/${id}/file`).expect(401);
+      const res = await api()
+        .get(`/api/v1/story/${id}/file`)
+        .set('Authorization', graceAuth)
+        .expect(403);
+
+      expect(res.body).toEqual({
+        success: false,
+        message: "Only the author can download this story's file",
+      });
     });
   });
 

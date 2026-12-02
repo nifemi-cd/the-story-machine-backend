@@ -6,6 +6,7 @@ import { AppException } from '../common/exceptions/app.exception.js';
 import type { PaginatedResult } from '../common/interfaces/api-response.interface.js';
 import { User } from '../user/entities/user.entity.js';
 import { Chapter } from '../chapter/entities/chapter.entity.js';
+import { Comment } from '../comment/entities/comment.entity.js';
 import { StorageService } from '../storage/storage.service.js';
 import { detectImageType } from '../common/files/image-type.js';
 import type { CharacterDto } from './dto/character.dto.js';
@@ -31,6 +32,7 @@ export class StoryService {
     @InjectModel(Story.name) private readonly storyModel: Model<Story>,
     @InjectModel(User.name) private readonly userModel: Model<User>,
     @InjectModel(Chapter.name) private readonly chapterModel: Model<Chapter>,
+    @InjectModel(Comment.name) private readonly commentModel: Model<Comment>,
     private readonly storage: StorageService,
   ) {}
 
@@ -140,9 +142,9 @@ export class StoryService {
     return updated;
   }
 
-  // deletes the story along with its chapters, file and images, returns nothing
+  // deletes the story along with its chapters, comments, file and images, returns nothing
   // only the story's author can do this
-  // deletes the story first, so if cleaning up chapters or files fails
+  // deletes the story first, so if cleaning up the rest fails
   // we're left with leftovers nobody can see instead of a broken story
   async remove(id: Types.ObjectId, userId: Types.ObjectId): Promise<void> {
     await this.findOwnStory(id, userId);
@@ -152,6 +154,7 @@ export class StoryService {
       throw AppException.notfound('Story not found');
     }
     await this.chapterModel.deleteMany({ storyId: id }).exec();
+    await this.commentModel.deleteMany({ storyId: id }).exec();
     await this.storage.delete(draftFileName(id));
     // storage.delete logs failures instead of throwing, so one stuck image
     // can't stop the rest from being deleted
@@ -264,8 +267,13 @@ export class StoryService {
   }
 
   // returns the contents of the story's file
-  async getFile(id: Types.ObjectId): Promise<Buffer> {
-    const story = await this.findStoryById(id);
+  // only the story's author can do this, even once the story is published
+  async getFile(id: Types.ObjectId, userId: Types.ObjectId): Promise<Buffer> {
+    const story = await this.findOwnStory(
+      id,
+      userId,
+      "Only the author can download this story's file",
+    );
     if (!story.draftUrl) {
       throw AppException.notfound('This story has no file yet');
     }
@@ -278,10 +286,11 @@ export class StoryService {
   async findOwnStory(
     id: Types.ObjectId,
     userId: Types.ObjectId,
+    forbiddenMessage = 'Only the author can change this story',
   ): Promise<StoryDocument> {
     const story = await this.findStoryById(id);
     if (!story.authorId.equals(userId)) {
-      throw AppException.forbidden('Only the author can change this story');
+      throw AppException.forbidden(forbiddenMessage);
     }
     return story;
   }
@@ -291,6 +300,32 @@ export class StoryService {
     if (!(await this.storyModel.exists({ _id: id }))) {
       throw AppException.notfound('Story not found');
     }
+  }
+
+  // throws a 404 if the story doesn't exist, or a 403 if it's still a draft,
+  // returns nothing. the comment routes use this
+  async ensurePublished(id: Types.ObjectId): Promise<void> {
+    const story = await this.findStoryById(id);
+    if (story.status !== StoryStatus.Published) {
+      throw AppException.forbidden(
+        'Comments are only available on published stories',
+      );
+    }
+  }
+
+  // adds this to the story's commentCount (1 for a new comment, -1 for a
+  // deleted one), returns false if the story is gone
+  // $inc so two comments posted at the same time are both counted
+  async changeCommentCount(id: Types.ObjectId, by: 1 | -1): Promise<boolean> {
+    const { matchedCount } = await this.storyModel
+      .updateOne(
+        { _id: id },
+        { $inc: { commentCount: by } },
+        // a comment isn't a change to the story, so leave updatedAt alone
+        { timestamps: false },
+      )
+      .exec();
+    return matchedCount > 0;
   }
 
   // returns the new chapter's position. $push does it in one step so two

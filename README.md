@@ -22,6 +22,8 @@ with Swagger at `/api/docs`. It currently provides:
   frontend loads straight from their Azure url.
 - **Chapters:** adding, listing, reading, renaming and deleting a story's
   chapters, and saving a chapter's script, returned in the story JSON format.
+- **Comments:** posting, listing, editing and deleting comments on published
+  stories.
 - Helmet security headers, CORS, Pino logging, and one response format for
   every success and error.
 
@@ -91,11 +93,20 @@ Routes use the `/api` prefix and URI version `v1`; for example:
 - `POST /api/v1/auth/forgot-password` — send a password reset link
 - `POST /api/v1/auth/reset-password` — set a new password with the reset token
 - `GET /api/v1/auth/me` — the logged in user (send `Authorization: Bearer <token>`)
+- `POST /api/v1/story/:storyId/comment` — comment on a published story (logged in)
+- `GET /api/v1/story/:storyId/comment?page=1&limit=20` — list a published story's comments, newest first
+- `PATCH /api/v1/story/:storyId/comment/:commentId` — edit your own comment (logged in)
+- `DELETE /api/v1/story/:storyId/comment/:commentId` — delete your own comment (logged in)
 
 Anyone can read stories and chapters without logging in. Creating a story
 needs a login, and the logged in user becomes its author. Changing a story
 (update, delete, uploading its file) or its chapters (add, rename, delete,
 save script) is only allowed for the story's author, anyone else gets a 403.
+Downloading a story's `.txt` file is author only too, even once it's published.
+
+Comments only work on published stories, a draft gets a 403 even for its
+author. Anyone can read them, posting needs a login, and only the user who
+posted a comment can edit or delete it.
 
 ## Common commands
 
@@ -156,6 +167,9 @@ src/
     entities/                Chapter schema and the typed chapter script (lines, flags, variables)
     dto/                     Create, update, script and response shapes
     check-script.ts          Checks a script before saving: line ids, jumps, flags and characters
+  comment/                   Comments on published stories
+    entities/                Comment schema
+    dto/                     Create, update and response shapes
   storage/                   Saves, loads and deletes files in Azure Blob Storage, in a private
                              container for drafts and a public one for images
   common/                    Shared by every feature
@@ -175,6 +189,7 @@ test/                        End-to-end tests of the whole app, one file per fea
   user.e2e-spec.ts           Users and public profiles
   story.e2e-spec.ts          Stories, their draft file and images
   chapter.e2e-spec.ts        Chapters and their scripts
+  comment.e2e-spec.ts        Comments on published stories
   support/                   Starts the app with an in-memory MongoDB and fake storage and email,
                              and signs up and logs in test users
   fixtures/                  Example stories from our story JSON docs, used as test data
