@@ -131,7 +131,7 @@ export class StoryController {
   @ApiOperation({
     summary: 'Delete a story',
     description:
-      'Permanently deletes the story and all of its chapters. This cannot be undone. Only the author can do this.',
+      'Permanently deletes the story and all of its chapters and comments. This cannot be undone. Only the author can do this.',
   })
   @ApiObjectIdParam('Story')
   @ApiEnvelope(null, { description: 'Story deleted' })
@@ -253,17 +253,26 @@ export class StoryController {
   }
 
   // returns the raw file instead of json, the response interceptor skips StreamableFile
+  // author only
   @Get(':id/file')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
   @ApiOperation({
     summary: 'Download the story file',
-    description: 'Sent as a plain text file, not wrapped in { success, data }.',
+    description:
+      'Sent as a plain text file, not wrapped in { success, data }. Only the author can do this.',
   })
   @ApiObjectIdParam('Story')
   @ApiProduces('text/plain')
   @ApiError(400, 'The id is not a valid 24-character hex string')
+  @ApiError(401, 'Login required')
+  @ApiError(403, "Only the author can download this story's file")
   @ApiError(404, 'Story not found, or it has no file yet')
-  async downloadFile(@Param('id', ParseObjectIdPipe) id: Types.ObjectId) {
-    const content = await this.storyService.getFile(id);
+  async downloadFile(
+    @Param('id', ParseObjectIdPipe) id: Types.ObjectId,
+    @CurrentUser() user: UserDocument,
+  ) {
+    const content = await this.storyService.getFile(id, user._id);
     return new StreamableFile(content, {
       type: 'text/plain; charset=utf-8',
       disposition: `attachment; filename="story-${id.toString()}.txt"`,

@@ -98,7 +98,7 @@ export class Story {
   characters: Character[];
 
   // stored as numbers so story cards don't have to count everything
-  // (likes, comments and reads aren't built yet)
+  // (likes and reads aren't built yet)
   @Prop({ default: 0, min: 0 })
   likeCount: number;
 

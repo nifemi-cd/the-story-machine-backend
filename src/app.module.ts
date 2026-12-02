@@ -7,6 +7,7 @@ import { UserModule } from './user/user.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { StoryModule } from './story/story.module.js';
 import { ChapterModule } from './chapter/chapter.module.js';
+import { CommentModule } from './comment/comment.module.js';
 import { MongooseModule } from '@nestjs/mongoose';
 import { LoggerModule } from 'nestjs-pino';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
@@ -51,6 +52,7 @@ import { createLoggerParams } from './common/logger/logger.config.js';
     AuthModule,
     StoryModule,
     ChapterModule,
+    CommentModule,
   ],
   controllers: [AppController],
   providers: [

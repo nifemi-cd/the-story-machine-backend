@@ -4,6 +4,7 @@ import { Types } from 'mongoose';
 import { AppException } from '../common/exceptions/app.exception.js';
 import { User } from '../user/entities/user.entity.js';
 import { Chapter } from '../chapter/entities/chapter.entity.js';
+import { Comment } from '../comment/entities/comment.entity.js';
 import { StorageService } from '../storage/storage.service.js';
 import { StoryService } from './story.service.js';
 import { Story } from './entities/story.entity.js';
@@ -42,6 +43,7 @@ describe('StoryService', () => {
   };
   const userModel = { exists: vi.fn(), findById: vi.fn() };
   const chapterModel = { deleteMany: vi.fn() };
+  const commentModel = { deleteMany: vi.fn() };
   // fake storage so unit tests never upload anything to azure
   const storage = {
     upload: vi.fn(),
@@ -63,6 +65,7 @@ describe('StoryService', () => {
         { provide: getModelToken(Story.name), useValue: storyModel },
         { provide: getModelToken(User.name), useValue: userModel },
         { provide: getModelToken(Chapter.name), useValue: chapterModel },
+        { provide: getModelToken(Comment.name), useValue: commentModel },
         { provide: StorageService, useValue: storage },
       ],
     }).compile();
@@ -346,12 +349,14 @@ describe('StoryService', () => {
         execResolving({ _id: id, assets }),
       );
       chapterModel.deleteMany.mockReturnValue(execResolving({}));
+      commentModel.deleteMany.mockReturnValue(execResolving({}));
     });
 
-    it('deletes the story, then its chapters and draft file', async () => {
+    it('deletes the story, then its chapters, comments and draft file', async () => {
       await expect(service.remove(id, userId)).resolves.toBeUndefined();
       expect(storyModel.findByIdAndDelete).toHaveBeenCalledWith(id);
       expect(chapterModel.deleteMany).toHaveBeenCalledWith({ storyId: id });
+      expect(commentModel.deleteMany).toHaveBeenCalledWith({ storyId: id });
       expect(storage.delete).toHaveBeenCalledWith(
         `drafts/${id.toString()}.txt`,
       );
@@ -379,7 +384,49 @@ describe('StoryService', () => {
       expect(error.getStatus()).toBe(status);
       expect(storyModel.findByIdAndDelete).not.toHaveBeenCalled();
       expect(chapterModel.deleteMany).not.toHaveBeenCalled();
+      expect(commentModel.deleteMany).not.toHaveBeenCalled();
       expect(storage.delete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('ensurePublished', () => {
+    const id = new Types.ObjectId();
+
+    it('accepts a published story', async () => {
+      storyModel.findById.mockReturnValue(
+        storyFound({ status: StoryStatus.Published }),
+      );
+
+      await expect(service.ensurePublished(id)).resolves.toBeUndefined();
+    });
+
+    it.each([
+      ['a 403 for a draft', { status: StoryStatus.Draft }, 403],
+      ['a 404 when the story does not exist', null, 404],
+    ])('throws %s', async (_label, found, status) => {
+      storyModel.findById.mockReturnValue(execResolving(found));
+
+      const error = await errorFrom(service.ensurePublished(id));
+
+      expect(error.getStatus()).toBe(status);
+    });
+  });
+
+  describe('changeCommentCount', () => {
+    it.each([
+      ['true when the story was updated', 1, 1, true],
+      ['true when taking one off', -1, 1, true],
+      ['false when the story is gone', 1, 0, false],
+    ] as const)('returns %s', async (_label, by, matchedCount, expected) => {
+      const id = new Types.ObjectId();
+      storyModel.updateOne.mockReturnValue(execResolving({ matchedCount }));
+
+      await expect(service.changeCommentCount(id, by)).resolves.toBe(expected);
+      expect(storyModel.updateOne).toHaveBeenCalledWith(
+        { _id: id },
+        { $inc: { commentCount: by } },
+        { timestamps: false },
+      );
     });
   });
 
@@ -616,22 +663,36 @@ describe('StoryService', () => {
     it('returns the draft file contents', async () => {
       const content = Buffer.from('Once upon a time...');
       storyModel.findById.mockReturnValue(
-        execResolving({ _id: id, draftUrl: 'https://example/draft.txt' }),
+        storyFound({ _id: id, draftUrl: 'https://example/draft.txt' }),
       );
       storage.download.mockResolvedValue(content);
 
-      await expect(service.getFile(id)).resolves.toBe(content);
+      await expect(service.getFile(id, userId)).resolves.toBe(content);
       expect(storage.download).toHaveBeenCalledWith(
         `drafts/${id.toString()}.txt`,
       );
     });
 
-    it('throws a 404 when the story has no file yet', async () => {
+    it('throws a 403 when someone else wrote the story and downloads nothing', async () => {
       storyModel.findById.mockReturnValue(
-        execResolving({ _id: id, draftUrl: null }),
+        storyFound({
+          authorId: someoneElse,
+          draftUrl: 'https://example/draft.txt',
+        }),
       );
 
-      const error = await service.getFile(id).catch((e: unknown) => e);
+      const error = await errorFrom(service.getFile(id, userId));
+
+      expect(error.getStatus()).toBe(403);
+      expect(storage.download).not.toHaveBeenCalled();
+    });
+
+    it('throws a 404 when the story has no file yet', async () => {
+      storyModel.findById.mockReturnValue(
+        storyFound({ _id: id, draftUrl: null }),
+      );
+
+      const error = await service.getFile(id, userId).catch((e: unknown) => e);
 
       expect((error as AppException).getStatus()).toBe(404);
       expect(storage.download).not.toHaveBeenCalled();
