@@ -4,6 +4,7 @@ import { PaginationQueryDto } from '../../common/dto/pagination-query.dto.js';
 import { StoryStatus } from '../enums/story-status.enum.js';
 
 // ?status=published for the reader feed, ?authorId=... for one author's stories
+// drafts are only listed for their own author, see findAll in the story service
 export class ListStoriesQueryDto extends PaginationQueryDto {
   @ApiPropertyOptional({
     description: "Only this user's stories",

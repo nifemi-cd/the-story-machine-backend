@@ -71,9 +71,16 @@ export class ChapterService {
   }
 
   // returns the story's chapters in reading order, without scripts
-  async findAll(storyId: Types.ObjectId): Promise<ChapterSummary[]> {
-    const { story, author } =
-      await this.storyService.findWithAuthorName(storyId);
+  // viewerId is the logged in user, undefined when nobody is logged in. a
+  // draft's chapters are only returned to its author
+  async findAll(
+    storyId: Types.ObjectId,
+    viewerId?: Types.ObjectId,
+  ): Promise<ChapterSummary[]> {
+    const { story, author } = await this.storyService.findWithAuthorName(
+      storyId,
+      viewerId,
+    );
 
     // leave out the scripts since they can be big and the list doesn't need them
     const chapters = await this.chapterModel
@@ -85,14 +92,19 @@ export class ChapterService {
   }
 
   // returns one chapter with its script, ready for the reader
+  // viewerId works like in findAll
   async findOne(
     storyId: Types.ObjectId,
     id: Types.ObjectId,
+    viewerId?: Types.ObjectId,
   ): Promise<ChapterView> {
-    const [chapter, { story, author }] = await Promise.all([
-      this.findChapter(storyId, id),
-      this.storyService.findWithAuthorName(storyId),
-    ]);
+    // the story first, so a 404 can't tell someone else which chapters a
+    // draft has
+    const { story, author } = await this.storyService.findWithAuthorName(
+      storyId,
+      viewerId,
+    );
+    const chapter = await this.findChapter(storyId, id);
     return toView(chapter, story, author);
   }
 

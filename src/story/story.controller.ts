@@ -38,6 +38,7 @@ import {
 } from '../common/swagger/api-response.decorators.js';
 import { ApiObjectIdParam } from '../common/swagger/api-param.decorators.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { UserDocument } from '../user/entities/user.entity.js';
 
@@ -71,32 +72,54 @@ export class StoryController {
     return this.storyService.create(user._id, createStoryDto);
   }
 
-  // returns one page of stories
+  // returns one page of stories, drafts only for their own author
   @Get()
+  @UseGuards(OptionalJwtAuthGuard)
   @ResponseMessage('Stories fetched')
+  @ApiBearerAuth()
   @ApiOperation({
     summary: 'List stories',
-    description: 'Newest stories first. Filter by author and/or status.',
+    description:
+      'Newest stories first. Filter by author and/or status. Login is optional: without it only published stories are listed. To list your own drafts, log in and send your own id as authorId with status=draft, or leave status out to get all your stories(published and drafts).',
   })
   @ApiEnvelope(StoryResponseDto, {
     description: 'Stories fetched',
     paginated: true,
   })
   @ApiError(400, 'A query parameter is invalid')
-  findAll(@Query() query: ListStoriesQueryDto) {
-    return this.storyService.findAll(query);
+  @ApiError(401, 'Asked for drafts without logging in, or the login is invalid')
+  @ApiError(403, 'Asked for drafts without your own id as authorId')
+  findAll(
+    @Query() query: ListStoriesQueryDto,
+    @CurrentUser() user?: UserDocument,
+  ) {
+    return this.storyService.findAll(query, user?._id);
   }
 
-  // returns one story
+  // returns one story, a draft only to its author
   @Get(':id')
+  @UseGuards(OptionalJwtAuthGuard)
   @ResponseMessage('Story fetched')
-  @ApiOperation({ summary: 'Get a story by id' })
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Get a story by id',
+    description:
+      'Published stories are public. A draft is only returned to its author.',
+  })
   @ApiObjectIdParam('Story')
   @ApiEnvelope(StoryResponseDto, { description: 'Story fetched' })
   @ApiError(400, 'The id is not a valid 24-character hex string')
+  @ApiError(
+    401,
+    'The story is a draft and you are not logged in, or the login is invalid',
+  )
+  @ApiError(403, 'The story is a draft by someone else')
   @ApiError(404, 'Story not found')
-  findOne(@Param('id', ParseObjectIdPipe) id: Types.ObjectId) {
-    return this.storyService.findOne(id);
+  findOne(
+    @Param('id', ParseObjectIdPipe) id: Types.ObjectId,
+    @CurrentUser() user?: UserDocument,
+  ) {
+    return this.storyService.findOne(id, user?._id);
   }
 
   // updates a story and returns the updated story, author only

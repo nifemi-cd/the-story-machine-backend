@@ -27,6 +27,28 @@ import { StoryStatus } from './enums/story-status.enum.js';
 // their stories without it
 const AUTHOR_FIELDS = { path: 'author', select: 'displayName -_id' };
 
+// returns the error for a draft the viewer can't see: a 401 if they aren't
+// logged in, since logging in might fix it, otherwise a 403
+function draftDenied(viewerId?: Types.ObjectId): AppException {
+  return viewerId
+    ? AppException.forbidden('Only the author can see their drafts')
+    : AppException.unauthorized('Login required');
+}
+
+// throws if the story is a draft and the viewer isn't its author
+// used for the story itself and for its chapters, so both follow the same rule
+function assertCanRead(
+  story: Pick<Story, 'status' | 'authorId'>,
+  viewerId?: Types.ObjectId,
+): void {
+  if (
+    story.status !== StoryStatus.Published &&
+    !viewerId?.equals(story.authorId)
+  ) {
+    throw draftDenied(viewerId);
+  }
+}
+
 @Injectable()
 export class StoryService {
   constructor(
@@ -54,15 +76,25 @@ export class StoryService {
   }
 
   // returns one page of stories, newest first, plus the pagination info
-  async findAll({
-    page,
-    limit,
-    authorId,
-    status,
-  }: ListStoriesQueryDto): Promise<PaginatedResult<StoryDocument>> {
+  // viewerId is the logged in user, undefined when nobody is logged in.
+  // drafts are only listed for their own author
+  async findAll(
+    { page, limit, authorId, status }: ListStoriesQueryDto,
+    viewerId?: Types.ObjectId,
+  ): Promise<PaginatedResult<StoryDocument>> {
+    const isOwnList = !!authorId && !!viewerId?.equals(authorId);
+    if (status === StoryStatus.Draft && !isOwnList) {
+      throw draftDenied(viewerId);
+    }
+
     const filter: QueryFilter<Story> = {};
     if (authorId) filter.authorId = new Types.ObjectId(authorId);
-    if (status) filter.status = status;
+    if (status) {
+      filter.status = status;
+    } else if (!isOwnList) {
+      // no status means everything, which is only ok for your own stories
+      filter.status = StoryStatus.Published;
+    }
 
     const [items, total] = await Promise.all([
       this.storyModel
@@ -84,7 +116,11 @@ export class StoryService {
   }
 
   // returns one story with its author's display name, or throws a 404
-  async findOne(id: Types.ObjectId): Promise<StoryDocument> {
+  // a draft is only returned to its author, viewerId works like in findAll
+  async findOne(
+    id: Types.ObjectId,
+    viewerId?: Types.ObjectId,
+  ): Promise<StoryDocument> {
     const story = await this.storyModel
       .findById(id)
       .populate(AUTHOR_FIELDS)
@@ -92,15 +128,19 @@ export class StoryService {
     if (!story) {
       throw AppException.notfound('Story not found');
     }
+    assertCanRead(story, viewerId);
     return story;
   }
 
   // returns the story and its author's username
   // the chapter routes show the author's username instead of their id
+  // a draft is only returned to its author, viewerId works like in findAll
   async findWithAuthorName(
     id: Types.ObjectId,
+    viewerId?: Types.ObjectId,
   ): Promise<{ story: StoryDocument; author: string }> {
     const story = await this.findStoryById(id);
+    assertCanRead(story, viewerId);
     const user = await this.userModel
       .findById(story.authorId)
       .select('username')

@@ -23,7 +23,10 @@ describe('Chapters (e2e)', () => {
   }
 
   async function chapterNames() {
-    const res = await api().get(chaptersUrl()).expect(200);
+    const res = await api()
+      .get(chaptersUrl())
+      .set('Authorization', auth)
+      .expect(200);
     return res.body.data.map((c: { chapter_name: string }) => c.chapter_name);
   }
 
@@ -100,7 +103,10 @@ describe('Chapters (e2e)', () => {
       const first = await createChapter('Chapter 1');
       const second = await createChapter('Chapter 2');
 
-      const res = await api().get(`/api/v1/story/${storyId}`).expect(200);
+      const res = await api()
+        .get(`/api/v1/story/${storyId}`)
+        .set('Authorization', auth)
+        .expect(200);
 
       expect(res.body.data.chapterOrder).toEqual([
         { chapterId: first, title: 'Chapter 1' },
@@ -165,7 +171,10 @@ describe('Chapters (e2e)', () => {
       await createChapter('Chapter 1');
       await createChapter('Chapter 2');
 
-      const res = await api().get(chaptersUrl()).expect(200);
+      const res = await api()
+        .get(chaptersUrl())
+        .set('Authorization', auth)
+        .expect(200);
 
       expect(res.body.data).toHaveLength(2);
       expect(res.body.data[0].chapter_name).toBe('Chapter 1');
@@ -182,7 +191,10 @@ describe('Chapters (e2e)', () => {
     it('returns the chapter in the story JSON contract shape', async () => {
       const id = await createChapter();
 
-      const res = await api().get(`${chaptersUrl()}/${id}`).expect(200);
+      const res = await api()
+        .get(`${chaptersUrl()}/${id}`)
+        .set('Authorization', auth)
+        .expect(200);
 
       expect(res.body.data).toMatchObject({
         chapter_id: id,
@@ -194,7 +206,10 @@ describe('Chapters (e2e)', () => {
     });
 
     it('rejects an invalid chapter id', async () => {
-      const res = await api().get(`${chaptersUrl()}/123`).expect(400);
+      const res = await api()
+        .get(`${chaptersUrl()}/123`)
+        .set('Authorization', auth)
+        .expect(400);
 
       expect(res.body.errors).toEqual([
         expect.objectContaining({ field: 'id' }),
@@ -202,7 +217,10 @@ describe('Chapters (e2e)', () => {
     });
 
     it('returns 404 for a chapter that does not exist', async () => {
-      const res = await api().get(`${chaptersUrl()}/${missingId}`).expect(404);
+      const res = await api()
+        .get(`${chaptersUrl()}/${missingId}`)
+        .set('Authorization', auth)
+        .expect(404);
 
       expect(res.body).toEqual({
         success: false,
@@ -220,6 +238,7 @@ describe('Chapters (e2e)', () => {
 
       await api()
         .get(`/api/v1/story/${otherStory.body.data._id}/chapter/${id}`)
+        .set('Authorization', auth)
         .expect(404);
     });
   });
@@ -235,7 +254,10 @@ describe('Chapters (e2e)', () => {
         .expect(200);
 
       expect(res.body.data.chapter_name).toBe('The Door');
-      const story = await api().get(`/api/v1/story/${storyId}`).expect(200);
+      const story = await api()
+        .get(`/api/v1/story/${storyId}`)
+        .set('Authorization', auth)
+        .expect(200);
       expect(story.body.data.chapterOrder).toEqual([
         { chapterId: id, title: 'The Door' },
       ]);
@@ -277,7 +299,10 @@ describe('Chapters (e2e)', () => {
         data: null,
       });
       expect(await chapterNames()).toEqual(['Chapter 1', 'Chapter 3']);
-      await api().get(`${chaptersUrl()}/${second}`).expect(404);
+      await api()
+        .get(`${chaptersUrl()}/${second}`)
+        .set('Authorization', auth)
+        .expect(404);
     });
 
     it('returns 404 for a chapter that does not exist', async () => {
@@ -300,7 +325,10 @@ describe('Chapters (e2e)', () => {
 
       expect(res.body.message).toBe('Script saved');
       expect(res.body.data.story).toMatchObject(lionScript);
-      const loaded = await api().get(`${chaptersUrl()}/${id}`).expect(200);
+      const loaded = await api()
+        .get(`${chaptersUrl()}/${id}`)
+        .set('Authorization', auth)
+        .expect(200);
       expect(loaded.body.data.story).toMatchObject(lionScript);
     });
 
@@ -396,17 +424,78 @@ describe('Chapters (e2e)', () => {
       }
 
       expect(await chapterNames()).toEqual(['Chapter 1']);
-      const res = await api().get(`${chaptersUrl()}/${chapterId}`).expect(200);
+      const res = await api()
+        .get(`${chaptersUrl()}/${chapterId}`)
+        .set('Authorization', auth)
+        .expect(200);
       expect(res.body.data.story).toEqual({
         flags: {},
         variables: [],
         lines: [],
       });
     });
+  });
 
-    it('still lets anyone read the chapters without logging in', async () => {
-      await api().get(chaptersUrl()).expect(200);
-      await api().get(`${chaptersUrl()}/${chapterId}`).expect(200);
+  // a draft's chapters are for its author only, like the draft itself
+  describe("when reading a story's chapters", () => {
+    let graceAuth: string;
+    let urls: string[];
+
+    beforeEach(async () => {
+      const chapterId = await createChapter();
+      urls = [chaptersUrl(), `${chaptersUrl()}/${chapterId}`];
+      ({ auth: graceAuth } = await signUpAndLogin(testApp, 'grace'));
+    });
+
+    async function publish() {
+      await api()
+        .patch(`/api/v1/story/${storyId}`)
+        .set('Authorization', auth)
+        .send({ status: 'published' })
+        .expect(200);
+    }
+
+    it("only returns a draft's chapters to its author", async () => {
+      for (const url of urls) {
+        await api().get(url).set('Authorization', auth).expect(200);
+        await api().get(url).expect(401);
+        const res = await api()
+          .get(url)
+          .set('Authorization', graceAuth)
+          .expect(403);
+
+        expect(res.body).toEqual({
+          success: false,
+          message: 'Only the author can see their drafts',
+        });
+      }
+    });
+
+    it('does not give away which chapters a draft has', async () => {
+      await api()
+        .get(`${chaptersUrl()}/${missingId}`)
+        .set('Authorization', graceAuth)
+        .expect(403);
+    });
+
+    it('lets anyone read them once the story is published', async () => {
+      await publish();
+
+      for (const url of urls) {
+        await api().get(url).expect(200);
+        await api().get(url).set('Authorization', graceAuth).expect(200);
+      }
+    });
+
+    it('rejects a bad token even when the story is published', async () => {
+      await publish();
+
+      for (const url of urls) {
+        await api()
+          .get(url)
+          .set('Authorization', 'Bearer not-a-token')
+          .expect(401);
+      }
     });
   });
 });
