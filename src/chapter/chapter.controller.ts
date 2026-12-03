@@ -27,11 +27,13 @@ import {
 } from '../common/swagger/api-response.decorators.js';
 import { ApiObjectIdParam } from '../common/swagger/api-param.decorators.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { UserDocument } from '../user/entities/user.entity.js';
 
 // chapters are always reached through their story, hence the nested url
-// anyone can read chapters, but only the story's author can change them
+// anyone can read a published story's chapters, a draft's are only for its
+// author. only the author can change them
 @ApiTags('Chapters')
 @ApiObjectIdParam('Story', 'storyId')
 @Controller({ path: 'story/:storyId/chapter', version: '1' })
@@ -69,39 +71,57 @@ export class ChapterController {
 
   // returns all of the story's chapters in order
   @Get()
+  @UseGuards(OptionalJwtAuthGuard)
   @ResponseMessage('Chapters fetched')
+  @ApiBearerAuth()
   @ApiOperation({
     summary: "List a story's chapters",
     description:
-      "In reading order. Each chapter's story and the characters are left out; get a single chapter for those.",
+      "In reading order. Each chapter's story and the characters are left out; get a single chapter for those. Login is optional, but a draft's chapters are only returned to its author.",
   })
   @ApiEnvelope(ChapterSummaryResponseDto, {
     description: 'Chapters fetched',
     isArray: true,
   })
   @ApiError(400, 'Invalid storyId')
+  @ApiError(
+    401,
+    'The story is a draft and you are not logged in, or the login is invalid',
+  )
+  @ApiError(403, 'The story is a draft by someone else')
   @ApiError(404, 'Story not found')
-  findAll(@Param('storyId', ParseObjectIdPipe) storyId: Types.ObjectId) {
-    return this.chapterService.findAll(storyId);
+  findAll(
+    @Param('storyId', ParseObjectIdPipe) storyId: Types.ObjectId,
+    @CurrentUser() user?: UserDocument,
+  ) {
+    return this.chapterService.findAll(storyId, user?._id);
   }
 
   // returns one chapter with its script and characters
   @Get(':id')
+  @UseGuards(OptionalJwtAuthGuard)
   @ResponseMessage('Chapter fetched')
+  @ApiBearerAuth()
   @ApiOperation({
     summary: 'Get a chapter by id',
     description:
-      "The story JSON contract: the story's title, author and characters around this chapter's script.",
+      "The story JSON contract: the story's title, author and characters around this chapter's script. Login is optional, but a draft's chapters are only returned to its author.",
   })
   @ApiObjectIdParam('Chapter')
   @ApiEnvelope(ChapterResponseDto, { description: 'Chapter fetched' })
   @ApiError(400, 'Invalid storyId or id')
-  @ApiError(404, 'Chapter not found in this story')
+  @ApiError(
+    401,
+    'The story is a draft and you are not logged in, or the login is invalid',
+  )
+  @ApiError(403, 'The story is a draft by someone else')
+  @ApiError(404, 'Story not found, or it has no such chapter')
   findOne(
     @Param('storyId', ParseObjectIdPipe) storyId: Types.ObjectId,
     @Param('id', ParseObjectIdPipe) id: Types.ObjectId,
+    @CurrentUser() user?: UserDocument,
   ) {
-    return this.chapterService.findOne(storyId, id);
+    return this.chapterService.findOne(storyId, id, user?._id);
   }
 
   // renames a chapter and returns the updated chapter, author only

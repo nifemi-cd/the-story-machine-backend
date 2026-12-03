@@ -31,6 +31,18 @@ describe('Stories (e2e)', () => {
     return res.body.data._id as string;
   }
 
+  // publishes a story, as Ada unless another author's header is given
+  async function publish(id: string, authorAuth = auth) {
+    await api()
+      .patch(`/api/v1/story/${id}`)
+      .set('Authorization', authorAuth)
+      .send({ status: 'published' })
+      .expect(200);
+  }
+
+  const titles = (res: { body: { data: { title: string }[] } }) =>
+    res.body.data.map((s) => s.title);
+
   beforeAll(async () => {
     testApp = await createTestApp();
   });
@@ -114,8 +126,8 @@ describe('Stories (e2e)', () => {
 
   describe('GET /api/v1/story', () => {
     it('lists stories newest first with pagination meta', async () => {
-      await createStory('First');
-      await createStory('Second');
+      await publish(await createStory('First'));
+      await publish(await createStory('Second'));
 
       const res = await api().get('/api/v1/story?limit=1').expect(200);
 
@@ -134,13 +146,14 @@ describe('Stories (e2e)', () => {
     });
 
     it('gives each story its own author when several people wrote them', async () => {
-      await createStory('By Ada');
+      await publish(await createStory('By Ada'));
       const bob = await signUpAndLogin(testApp, 'bob_writes');
-      await api()
+      const bobs = await api()
         .post('/api/v1/story')
         .set('Authorization', bob.auth)
         .send({ title: 'By Bob' })
         .expect(201);
+      await publish(bobs.body.data._id as string, bob.auth);
 
       const res = await api().get('/api/v1/story').expect(200);
 
@@ -174,11 +187,91 @@ describe('Stories (e2e)', () => {
     it('rejects an invalid query parameter', async () => {
       await api().get('/api/v1/story?status=archived').expect(400);
     });
+
+    describe('when there are drafts', () => {
+      let graceAuth: string;
+
+      beforeEach(async () => {
+        await publish(await createStory('Published one'));
+        await createStory('Still a draft');
+        ({ auth: graceAuth } = await signUpAndLogin(testApp, 'grace'));
+      });
+
+      it('leaves them out for everyone else, with or without authorId', async () => {
+        for (const url of [
+          '/api/v1/story',
+          `/api/v1/story?authorId=${authorId}`,
+        ]) {
+          const anonymous = await api().get(url).expect(200);
+          const grace = await api()
+            .get(url)
+            .set('Authorization', graceAuth)
+            .expect(200);
+
+          expect(titles(anonymous)).toEqual(['Published one']);
+          expect(titles(grace)).toEqual(['Published one']);
+          // the total shouldn't give away that there are drafts either
+          expect(anonymous.body.meta.total).toBe(1);
+        }
+      });
+
+      it('lists only their drafts for the author with status=draft', async () => {
+        const res = await api()
+          .get(`/api/v1/story?authorId=${authorId}&status=draft`)
+          .set('Authorization', auth)
+          .expect(200);
+
+        expect(titles(res)).toEqual(['Still a draft']);
+      });
+
+      it('lists all their stories for the author without a status', async () => {
+        const res = await api()
+          .get(`/api/v1/story?authorId=${authorId}`)
+          .set('Authorization', auth)
+          .expect(200);
+
+        expect(titles(res)).toEqual(['Still a draft', 'Published one']);
+      });
+
+      it('rejects asking for drafts without logging in with a 401', async () => {
+        await api().get('/api/v1/story?status=draft').expect(401);
+        await api()
+          .get(`/api/v1/story?authorId=${authorId}&status=draft`)
+          .expect(401);
+      });
+
+      it("rejects asking for someone else's drafts with a 403", async () => {
+        const res = await api()
+          .get(`/api/v1/story?authorId=${authorId}&status=draft`)
+          .set('Authorization', graceAuth)
+          .expect(403);
+
+        expect(res.body).toEqual({
+          success: false,
+          message: 'Only the author can see their drafts',
+        });
+      });
+
+      it("rejects asking for everyone's drafts with a 403", async () => {
+        await api()
+          .get('/api/v1/story?status=draft')
+          .set('Authorization', auth)
+          .expect(403);
+      });
+
+      it('rejects a bad token instead of showing the public list', async () => {
+        await api()
+          .get('/api/v1/story')
+          .set('Authorization', 'Bearer not-a-token')
+          .expect(401);
+      });
+    });
   });
 
   describe('GET /api/v1/story/:id', () => {
     it('returns the story', async () => {
       const id = await createStory();
+      await publish(id);
 
       const res = await api().get(`/api/v1/story/${id}`).expect(200);
 
@@ -196,6 +289,7 @@ describe('Stories (e2e)', () => {
 
     it('shows the new display name after the author changes it', async () => {
       const id = await createStory();
+      await publish(id);
       await api()
         .patch('/api/v1/user')
         .set('Authorization', auth)
@@ -205,6 +299,26 @@ describe('Stories (e2e)', () => {
       const res = await api().get(`/api/v1/story/${id}`).expect(200);
 
       expect(res.body.data.author.displayName).toBe('Ada Lovelace');
+    });
+
+    it('returns a draft only to its author', async () => {
+      const id = await createStory();
+      const { auth: graceAuth } = await signUpAndLogin(testApp, 'grace');
+
+      await api()
+        .get(`/api/v1/story/${id}`)
+        .set('Authorization', auth)
+        .expect(200);
+      await api().get(`/api/v1/story/${id}`).expect(401);
+      const res = await api()
+        .get(`/api/v1/story/${id}`)
+        .set('Authorization', graceAuth)
+        .expect(403);
+
+      expect(res.body).toEqual({
+        success: false,
+        message: 'Only the author can see their drafts',
+      });
     });
 
     it('rejects an id that is not 24-character hex', async () => {
@@ -461,7 +575,10 @@ describe('Stories (e2e)', () => {
       const id = await createStory();
       await uploadAsset(id, png).expect(201);
 
-      const res = await api().get(`/api/v1/story/${id}`).expect(200);
+      const res = await api()
+        .get(`/api/v1/story/${id}`)
+        .set('Authorization', auth)
+        .expect(200);
 
       expect(res.body.data).not.toHaveProperty('assets');
     });
@@ -760,7 +877,10 @@ describe('Stories (e2e)', () => {
         await writes()[route].set('Authorization', graceAuth);
       }
 
-      const res = await api().get(`/api/v1/story/${storyId}`).expect(200);
+      const res = await api()
+        .get(`/api/v1/story/${storyId}`)
+        .set('Authorization', auth)
+        .expect(200);
       expect(res.body.data).toMatchObject({
         title: 'The Lighthouse Keeper',
         draftUrl: null,
@@ -768,7 +888,9 @@ describe('Stories (e2e)', () => {
       expect(testApp.storage.files.size).toBe(0);
     });
 
-    it('still lets anyone read the story without logging in', async () => {
+    it('still lets anyone read the story once it is published', async () => {
+      await publish(storyId);
+
       await api().get(`/api/v1/story/${storyId}`).expect(200);
       await api().get('/api/v1/story').expect(200);
     });

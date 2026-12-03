@@ -149,12 +149,72 @@ describe('StoryService', () => {
       expect(query.sort).toHaveBeenCalledWith({ createdAt: -1, _id: -1 });
     });
 
-    it('lists every story when no filters are given', async () => {
+    it('lists only published stories when no filters are given', async () => {
       await service.findAll({ page: 1, limit: 20 });
 
-      expect(storyModel.find).toHaveBeenCalledWith({});
-      expect(storyModel.countDocuments).toHaveBeenCalledWith({});
+      const filter = { status: StoryStatus.Published };
+      expect(storyModel.find).toHaveBeenCalledWith(filter);
+      expect(storyModel.countDocuments).toHaveBeenCalledWith(filter);
     });
+
+    it("lists only an author's published stories for anyone else", async () => {
+      await service.findAll(
+        { page: 1, limit: 20, authorId },
+        new Types.ObjectId(),
+      );
+
+      expect(storyModel.find).toHaveBeenCalledWith({
+        authorId: new Types.ObjectId(authorId),
+        status: StoryStatus.Published,
+      });
+    });
+
+    it('lists all of your own stories when no status is given', async () => {
+      await service.findAll(
+        { page: 1, limit: 20, authorId },
+        new Types.ObjectId(authorId),
+      );
+
+      expect(storyModel.find).toHaveBeenCalledWith({
+        authorId: new Types.ObjectId(authorId),
+      });
+    });
+
+    it('lists your own drafts', async () => {
+      await service.findAll(
+        { page: 1, limit: 20, authorId, status: StoryStatus.Draft },
+        new Types.ObjectId(authorId),
+      );
+
+      expect(storyModel.find).toHaveBeenCalledWith({
+        authorId: new Types.ObjectId(authorId),
+        status: StoryStatus.Draft,
+      });
+    });
+
+    it.each([
+      ['nobody is logged in', authorId, undefined, 401],
+      ['the author is someone else', authorId, new Types.ObjectId(), 403],
+      ['no author is given', undefined, new Types.ObjectId(), 403],
+    ])(
+      'refuses to list drafts when %s',
+      async (_label, author, viewerId, status) => {
+        const error = await service
+          .findAll(
+            {
+              page: 1,
+              limit: 20,
+              authorId: author,
+              status: StoryStatus.Draft,
+            },
+            viewerId,
+          )
+          .catch((e: unknown) => e);
+
+        expect((error as AppException).getStatus()).toBe(status);
+        expect(storyModel.find).not.toHaveBeenCalled();
+      },
+    );
 
     it('filters by author and status, counting with the same filter', async () => {
       await service.findAll({
@@ -193,6 +253,7 @@ describe('StoryService', () => {
       const story = {
         _id: id,
         title: 'a',
+        status: StoryStatus.Published,
         author: { _id: userId, displayName: 'Ada Writes' },
       };
       const populate = storyPopulated(story);
@@ -201,6 +262,33 @@ describe('StoryService', () => {
       expect(storyModel.findById).toHaveBeenCalledWith(id);
       expect(populate).toHaveBeenCalledWith(authorFields);
     });
+
+    it('returns a draft to its author', async () => {
+      const draft = { _id: id, authorId: userId, status: StoryStatus.Draft };
+      storyPopulated(draft);
+
+      await expect(service.findOne(id, userId)).resolves.toBe(draft);
+    });
+
+    it.each([
+      ['nobody is logged in', undefined, 401],
+      ['someone else is logged in', new Types.ObjectId(), 403],
+    ])(
+      'refuses to return a draft when %s',
+      async (_label, viewerId, status) => {
+        storyPopulated({
+          _id: id,
+          authorId: userId,
+          status: StoryStatus.Draft,
+        });
+
+        const error = await service
+          .findOne(id, viewerId)
+          .catch((e: unknown) => e);
+
+        expect((error as AppException).getStatus()).toBe(status);
+      },
+    );
 
     it('throws a 404 when the story does not exist', async () => {
       storyPopulated(null);
@@ -215,7 +303,7 @@ describe('StoryService', () => {
     const id = new Types.ObjectId();
 
     it("returns the story with its author's username", async () => {
-      const story = { _id: id, authorId };
+      const story = { _id: id, authorId, status: StoryStatus.Published };
       storyModel.findById.mockReturnValue(execResolving(story));
       const select = vi.fn(() => execResolving({ username: 'mock-author' }));
       userModel.findById.mockReturnValue({ select });
@@ -227,6 +315,41 @@ describe('StoryService', () => {
       expect(userModel.findById).toHaveBeenCalledWith(authorId);
       expect(select).toHaveBeenCalledWith('username');
     });
+
+    it('returns a draft to its author', async () => {
+      const draft = { _id: id, authorId: userId, status: StoryStatus.Draft };
+      storyModel.findById.mockReturnValue(execResolving(draft));
+      userModel.findById.mockReturnValue({
+        select: () => execResolving({ username: 'mock-author' }),
+      });
+
+      await expect(
+        service.findWithAuthorName(id, userId),
+      ).resolves.toMatchObject({ story: draft });
+    });
+
+    it.each([
+      ['nobody is logged in', undefined, 401],
+      ['someone else is logged in', new Types.ObjectId(), 403],
+    ])(
+      'refuses to return a draft when %s',
+      async (_label, viewerId, status) => {
+        storyModel.findById.mockReturnValue(
+          execResolving({
+            _id: id,
+            authorId: userId,
+            status: StoryStatus.Draft,
+          }),
+        );
+
+        const error = await service
+          .findWithAuthorName(id, viewerId)
+          .catch((e: unknown) => e);
+
+        expect((error as AppException).getStatus()).toBe(status);
+        expect(userModel.findById).not.toHaveBeenCalled();
+      },
+    );
 
     it('throws a 404 when the story does not exist', async () => {
       storyModel.findById.mockReturnValue(execResolving(null));

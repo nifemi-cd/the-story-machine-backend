@@ -109,9 +109,14 @@ Routes use the `/api` prefix and URI version `v1`; for example:
 - `PATCH /api/v1/story/:storyId/comment/:commentId` — edit your own comment (logged in)
 - `DELETE /api/v1/story/:storyId/comment/:commentId` — delete your own comment (logged in)
 
-Anyone can read stories and chapters without logging in. Creating a story
-needs a login, and the logged in user becomes its author. Changing a story
-(update, delete, uploading its file) or its chapters (add, rename, delete,
+Anyone can read published stories and their chapters without logging in. A
+draft and its chapters are only returned to its author: without a login it's a
+401, for another user a 403.
+`GET /api/v1/story?authorId=<your id>` lists all your own stories when you're
+logged in, add `&status=draft` for only the drafts.
+
+Creating a story needs a login, and the logged in user becomes its author.
+Changing a story (update, delete, uploading its file) or its chapters (add, rename, delete,
 save script) is only allowed for the story's author, anyone else gets a 403.
 Downloading a story's `.txt` file is author only too, even once it's published.
 
@@ -166,7 +171,7 @@ src/
     enums/                   User roles
   auth/                      Login, password reset and the logged in user
     dto/                     Login, forgot-password, reset-password and response shapes
-    guards/                  JwtAuthGuard (needs a valid login token) and RolesGuard (needs a role from @Roles)
+    guards/                  JwtAuthGuard (needs a valid login token), OptionalJwtAuthGuard (login optional, a bad token is still a 401) and RolesGuard (needs a role from @Roles)
     decorators/              @CurrentUser, the user JwtAuthGuard found, and @Roles, the roles a route needs
   mail/                      Sends emails for any feature through Brevo (only logs them if it isn't set up)
     mail-templates.ts        Lists each email with its subject and values, and fills in its template

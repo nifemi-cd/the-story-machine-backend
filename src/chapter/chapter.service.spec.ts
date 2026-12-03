@@ -200,7 +200,14 @@ describe('ChapterService', () => {
     it("returns the story's chapters in order, without story or characters", async () => {
       query.exec.mockResolvedValue([chapterDoc()]);
 
-      await expect(service.findAll(storyId)).resolves.toStrictEqual([summary]);
+      await expect(service.findAll(storyId, user._id)).resolves.toStrictEqual([
+        summary,
+      ]);
+      // the story service decides if this user can read the story
+      expect(storyService.findWithAuthorName).toHaveBeenCalledWith(
+        storyId,
+        user._id,
+      );
       expect(chapterModel.find).toHaveBeenCalledWith({ storyId });
       expect(query.select).toHaveBeenCalledWith('-script');
       expect(query.sort).toHaveBeenCalledWith({ order: 1 });
@@ -224,8 +231,12 @@ describe('ChapterService', () => {
         execResolving(chapterDoc({ script: lionScript })),
       );
 
-      const result = await service.findOne(storyId, id);
+      const result = await service.findOne(storyId, id, user._id);
 
+      expect(storyService.findWithAuthorName).toHaveBeenCalledWith(
+        storyId,
+        user._id,
+      );
       expect(chapterModel.findOne).toHaveBeenCalledWith({ _id: id, storyId });
       expect(asJson(result)).toStrictEqual({
         ...summary,
@@ -240,6 +251,17 @@ describe('ChapterService', () => {
       const result = await service.findOne(storyId, id);
 
       expect(result.story).toEqual(emptyScript);
+    });
+
+    it('does not look for the chapter when the viewer cannot read the story', async () => {
+      storyService.findWithAuthorName.mockRejectedValue(
+        AppException.forbidden('Only the author can see their drafts'),
+      );
+
+      const error = await service.findOne(storyId, id).catch((e: unknown) => e);
+
+      expect((error as AppException).getStatus()).toBe(403);
+      expect(chapterModel.findOne).not.toHaveBeenCalled();
     });
 
     it('throws a 404 when the story has no such chapter', async () => {
