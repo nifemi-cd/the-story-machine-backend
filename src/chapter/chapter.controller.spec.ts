@@ -5,6 +5,7 @@ import { ChapterController } from './chapter.controller.js';
 import { ChapterService } from './chapter.service.js';
 import { Chapter } from './entities/chapter.entity.js';
 import { StoryService } from '../story/story.service.js';
+import { DraftService } from '../story/draft.service.js';
 import { User } from '../user/entities/user.entity.js';
 
 describe('ChapterController', () => {
@@ -17,6 +18,7 @@ describe('ChapterController', () => {
         ChapterService,
         { provide: getModelToken(Chapter.name), useValue: {} },
         { provide: StoryService, useValue: {} },
+        { provide: DraftService, useValue: {} },
         // JwtAuthGuard on the write routes needs these
         { provide: JwtService, useValue: {} },
         { provide: getModelToken(User.name), useValue: {} },

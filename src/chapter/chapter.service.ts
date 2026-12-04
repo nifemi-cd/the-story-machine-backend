@@ -3,7 +3,10 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { AppException } from '../common/exceptions/app.exception.js';
 import type { StoryDocument } from '../story/entities/story.entity.js';
+import type { DraftDocument } from '../story/entities/draft.entity.js';
+import { StoryStatus } from '../story/enums/story-status.enum.js';
 import { StoryService } from '../story/story.service.js';
+import { DraftService } from '../story/draft.service.js';
 import type { UserDocument } from '../user/entities/user.entity.js';
 import { CreateChapterDto } from './dto/create-chapter.dto.js';
 import { UpdateChapterDto } from './dto/update-chapter.dto.js';
@@ -29,11 +32,15 @@ export type ChapterSummary = Omit<ChapterView, 'characters' | 'story'>;
 // toView/toSummary helpers at the bottom do the renaming.
 // Only the story's author can add, change or delete its chapters, so those
 // methods take the logged in user. Reading chapters is open to everyone.
+// On a published story the author's changes go into its draft instead, so
+// readers keep seeing the live chapters until the story is published again
+// (see DraftService). The author is shown the draft's chapters.
 @Injectable()
 export class ChapterService {
   constructor(
     @InjectModel(Chapter.name) private readonly chapterModel: Model<Chapter>,
     private readonly storyService: StoryService,
+    private readonly drafts: DraftService,
   ) {}
 
   // adds a chapter to the end of the story and returns it
@@ -48,6 +55,15 @@ export class ChapterService {
 
     // make the id ourselves so we can add it to chapterOrder before saving
     const _id = new Types.ObjectId();
+    if (story.status === StoryStatus.Published) {
+      const draft = await this.drafts.addChapter(storyId, {
+        chapterId: _id,
+        title: chapter_name,
+        script: script ? toStoredScript(script) : null,
+      });
+      return toView(this.draftChapter(draft, _id), story, author);
+    }
+
     const order = await this.storyService.addChapter(
       storyId,
       _id,
@@ -77,10 +93,16 @@ export class ChapterService {
     storyId: Types.ObjectId,
     viewerId?: Types.ObjectId,
   ): Promise<ChapterSummary[]> {
-    const { story, author } = await this.storyService.findWithAuthorName(
+    const { story, author, draft } = await this.storyService.findWithAuthorName(
       storyId,
       viewerId,
     );
+    // only the author ever gets a draft back
+    if (draft) {
+      return this.drafts
+        .chapterDocs(draft)
+        .map((chapter) => toSummary(chapter, story, author));
+    }
 
     // leave out the scripts since they can be big and the list doesn't need them
     const chapters = await this.chapterModel
@@ -100,11 +122,13 @@ export class ChapterService {
   ): Promise<ChapterView> {
     // the story first, so a 404 can't tell someone else which chapters a
     // draft has
-    const { story, author } = await this.storyService.findWithAuthorName(
+    const { story, author, draft } = await this.storyService.findWithAuthorName(
       storyId,
       viewerId,
     );
-    const chapter = await this.findChapter(storyId, id);
+    const chapter = draft
+      ? this.draftChapter(draft, id)
+      : await this.findChapter(storyId, id);
     return toView(chapter, story, author);
   }
 
@@ -116,6 +140,15 @@ export class ChapterService {
     { chapter_name }: UpdateChapterDto,
   ): Promise<ChapterView> {
     const { story, author } = await this.ownStory(storyId, user);
+
+    if (story.status === StoryStatus.Published) {
+      // nothing to change, so don't make a draft just for this
+      if (chapter_name === undefined) {
+        return await this.findOne(storyId, id, user._id);
+      }
+      const draft = await this.drafts.renameChapter(storyId, id, chapter_name);
+      return toView(this.draftChapter(draft, id), story, author);
+    }
 
     const chapter = await this.chapterModel
       .findOneAndUpdate(
@@ -141,7 +174,11 @@ export class ChapterService {
     id: Types.ObjectId,
     user: UserDocument,
   ): Promise<void> {
-    await this.storyService.findOwnStory(storyId, user._id);
+    const story = await this.storyService.findOwnStory(storyId, user._id);
+    if (story.status === StoryStatus.Published) {
+      await this.drafts.removeChapter(storyId, id);
+      return;
+    }
 
     const chapter = await this.chapterModel
       .findOneAndDelete({ _id: id, storyId })
@@ -171,6 +208,15 @@ export class ChapterService {
     const { story, author } = await this.ownStory(storyId, user);
     this.assertValidScript(scriptDto, story);
 
+    if (story.status === StoryStatus.Published) {
+      const draft = await this.drafts.saveChapterScript(
+        storyId,
+        id,
+        toStoredScript(scriptDto),
+      );
+      return toView(this.draftChapter(draft, id), story, author);
+    }
+
     const chapter = await this.chapterModel
       .findOneAndUpdate(
         { _id: id, storyId },
@@ -184,7 +230,8 @@ export class ChapterService {
     return toView(chapter, story, author);
   }
 
-  // returns the story and its author's username if this user wrote it
+  // returns the story, with the author's unpublished changes on it, and its
+  // author's username if this user wrote it
   // throws a 404 if the story doesn't exist, or a 403 if someone else wrote it.
   // the user is the author, so their username is the author name and there's
   // no need to look it up like findWithAuthorName does
@@ -192,8 +239,25 @@ export class ChapterService {
     storyId: Types.ObjectId,
     user: UserDocument,
   ): Promise<{ story: StoryDocument; author: string }> {
-    const story = await this.storyService.findOwnStory(storyId, user._id);
+    const { story } = await this.storyService.findOwnWithDraft(
+      storyId,
+      user._id,
+    );
     return { story, author: user.username };
+  }
+
+  // returns one of the draft's chapters, or throws a 404
+  private draftChapter(
+    draft: DraftDocument,
+    id: Types.ObjectId,
+  ): ChapterDocument {
+    const chapter = this.drafts
+      .chapterDocs(draft)
+      .find((c) => c._id.equals(id));
+    if (!chapter) {
+      throw AppException.notfound('Chapter not found');
+    }
+    return chapter;
   }
 
   // returns the chapter or throws a 404

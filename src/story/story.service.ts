@@ -10,6 +10,11 @@ import { Chapter } from '../chapter/entities/chapter.entity.js';
 import { Comment } from '../comment/entities/comment.entity.js';
 import { StorageService } from '../storage/storage.service.js';
 import { detectImageType } from '../common/files/image-type.js';
+import { checkScript } from '../chapter/check-script.js';
+import type { ChapterDocument } from '../chapter/entities/chapter.entity.js';
+import type { ScriptDto } from '../chapter/dto/script.dto.js';
+import { DraftService } from './draft.service.js';
+import type { DraftDocument } from './entities/draft.entity.js';
 import type { CharacterDto } from './dto/character.dto.js';
 import { CreateStoryDto } from './dto/create-story.dto.js';
 import { ListStoriesQueryDto } from './dto/list-stories-query.dto.js';
@@ -58,6 +63,7 @@ export class StoryService {
     @InjectModel(Comment.name) private readonly commentModel: Model<Comment>,
     private readonly storage: StorageService,
     private readonly mailService: MailService,
+    private readonly drafts: DraftService,
   ) {}
 
   // creates a draft story written by this user and returns it
@@ -109,6 +115,14 @@ export class StoryService {
       this.storyModel.countDocuments(filter).exec(),
     ]);
 
+    // your own list shows your unpublished changes. one query for the page
+    if (isOwnList) {
+      const drafts = await this.drafts.findForStories(items.map((s) => s._id));
+      for (const story of items) {
+        withDraft(story, drafts.get(story._id.toString()) ?? null);
+      }
+    }
+
     return {
       items,
       meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
@@ -116,7 +130,8 @@ export class StoryService {
   }
 
   // returns one story with its author's display name, or throws a 404
-  // a draft is only returned to its author, viewerId works like in findAll
+  // a draft is only returned to its author, viewerId works like in findAll.
+  // the author gets their unpublished changes, everyone else the live story
   async findOne(
     id: Types.ObjectId,
     viewerId?: Types.ObjectId,
@@ -129,29 +144,45 @@ export class StoryService {
       throw AppException.notfound('Story not found');
     }
     assertCanRead(story, viewerId);
+    if (viewerId?.equals(story.authorId)) {
+      withDraft(story, await this.drafts.find(id));
+    }
     return story;
   }
 
   // returns the story and its author's username
   // the chapter routes show the author's username instead of their id
-  // a draft is only returned to its author, viewerId works like in findAll
+  // a draft is only returned to its author, viewerId works like in findAll.
+  // for the author, the story includes their unpublished changes and draft
+  // is where they're kept (null if there aren't any), so the chapter routes
+  // can show the draft's chapters. draft is always null for everyone else
   async findWithAuthorName(
     id: Types.ObjectId,
     viewerId?: Types.ObjectId,
-  ): Promise<{ story: StoryDocument; author: string }> {
+  ): Promise<{
+    story: StoryDocument;
+    author: string;
+    draft: DraftDocument | null;
+  }> {
     const story = await this.findStoryById(id);
     assertCanRead(story, viewerId);
-    const user = await this.userModel
-      .findById(story.authorId)
-      .select('username')
-      .exec();
+    const isAuthor = !!viewerId?.equals(story.authorId);
+    const [user, draft] = await Promise.all([
+      this.userModel.findById(story.authorId).select('username').exec(),
+      isAuthor ? this.drafts.find(id) : null,
+    ]);
+    if (isAuthor) withDraft(story, draft);
     // users can't be deleted yet so this should always find someone
-    return { story, author: user?.username ?? '' };
+    return { story, author: user?.username ?? '', draft };
   }
 
-  // updates the fields that were sent and returns the updated story
-  // emails the author when this publishes it
-  // only the story's author can do this
+  // updates the fields that were sent and returns the updated story, as the
+  // author sees it. only the story's author can do this
+  // A story that isn't published is changed straight away, nobody else can
+  // see it. A published one keeps its changes in a draft until it's
+  // published again, see updatePublished. Publishing first checks every
+  // chapter's script against the story's characters, and the first time it
+  // emails the author
   async update(
     id: Types.ObjectId,
     user: UserDocument,
@@ -163,12 +194,21 @@ export class StoryService {
     const changes: Record<string, unknown> = withoutUndefined(fields);
     if (characters) changes.characters = toCharacters(characters);
 
-    // only reset publishedAt if the status is actually different, otherwise
-    // re-sending "published" would bump the date every time
-    if (status && story.status !== status) {
+    if (story.status === StoryStatus.Published) {
+      return await this.updatePublished(story, changes, status);
+    }
+
+    if (status === StoryStatus.Published) {
+      const chapters = await this.chapterModel
+        .find({ storyId: id })
+        .sort({ order: 1 })
+        .exec();
+      assertScriptsMatch(
+        (changes.characters as Character[] | undefined) ?? story.characters,
+        chapters,
+      );
       changes.status = status;
-      changes.publishedAt =
-        status === StoryStatus.Published ? new Date() : null;
+      changes.publishedAt = new Date();
     }
 
     const updated = await this.storyModel
@@ -183,8 +223,6 @@ export class StoryService {
       throw AppException.notfound('Story not found');
     }
 
-    // changes.status is only set when the status is different, so re-sending
-    // "published" doesn't email the author again
     if (changes.status === StoryStatus.Published) {
       // not awaited so publishing doesn't wait for the email
       void this.mailService.sendTemplate(user.email, 'story-published', {
@@ -192,7 +230,51 @@ export class StoryService {
         title: updated.title,
       });
     }
-    return updated;
+    // a story that wasn't published has no draft
+    return withDraft(updated, null);
+  }
+
+  // PATCH on a published story. changed fields go into its draft, so readers
+  // don't see them yet. status published makes the draft live, status draft
+  // makes it live too (nobody else can see it after that) and unpublishes.
+  // returns the story as the author sees it
+  private async updatePublished(
+    story: StoryDocument,
+    changes: Record<string, unknown>,
+    status?: StoryStatus,
+  ): Promise<StoryDocument> {
+    let draft = Object.keys(changes).length
+      ? await this.drafts.saveFields(story._id, changes)
+      : await this.drafts.find(story._id);
+
+    if (status === StoryStatus.Published && draft) {
+      // check the scripts readers are about to get against the characters
+      // they're about to get. withDraft on a copy so story stays the live one
+      const next = withDraft(this.storyModel.hydrate(story.toObject()), draft);
+      assertScriptsMatch(next.characters, this.drafts.chapterDocs(draft));
+      await this.drafts.apply(draft);
+      draft = null;
+    } else if (status === StoryStatus.Draft) {
+      const unpublish = { status: StoryStatus.Draft, publishedAt: null };
+      if (draft) {
+        await this.drafts.apply(draft, unpublish);
+        draft = null;
+      } else {
+        await this.storyModel.updateOne({ _id: story._id }, unpublish).exec();
+      }
+    }
+
+    return withDraft(await this.findStoryById(story._id), draft);
+  }
+
+  // throws away the unpublished changes to a published story, returns nothing
+  // only the story's author can do this
+  async discardDraft(
+    id: Types.ObjectId,
+    userId: Types.ObjectId,
+  ): Promise<void> {
+    await this.findOwnStory(id, userId);
+    await this.drafts.discard(id);
   }
 
   // deletes the story along with its chapters, comments, file and images, returns nothing
@@ -208,6 +290,7 @@ export class StoryService {
     }
     await this.chapterModel.deleteMany({ storyId: id }).exec();
     await this.commentModel.deleteMany({ storyId: id }).exec();
+    await this.drafts.removeForStory(id);
     await this.storage.delete(draftFileName(id));
     // storage.delete logs failures instead of throwing, so one stuck image
     // can't stop the rest from being deleted
@@ -348,6 +431,21 @@ export class StoryService {
     return story;
   }
 
+  // returns the story with the author's unpublished changes on it, plus the
+  // draft they're kept in (null if there isn't one). only a published story
+  // can have a draft. throws like findOwnStory. the chapter routes use this
+  async findOwnWithDraft(
+    id: Types.ObjectId,
+    userId: Types.ObjectId,
+  ): Promise<{ story: StoryDocument; draft: DraftDocument | null }> {
+    const story = await this.findOwnStory(id, userId);
+    const draft =
+      story.status === StoryStatus.Published
+        ? await this.drafts.find(id)
+        : null;
+    return { story: withDraft(story, draft), draft };
+  }
+
   // throws a 404 if the story doesn't exist, returns nothing
   async ensureExists(id: Types.ObjectId): Promise<void> {
     if (!(await this.storyModel.exists({ _id: id }))) {
@@ -435,6 +533,46 @@ export class StoryService {
       throw AppException.notfound('Story not found');
     }
     return story;
+  }
+}
+
+// puts the draft's changes on the story for the author to see, without saving
+// them, and marks whether there were any. returns the same story
+function withDraft(
+  story: StoryDocument,
+  draft: DraftDocument | null,
+): StoryDocument {
+  if (draft) {
+    story.set(draft.fields);
+    story.set(
+      'chapterOrder',
+      draft.chapters.map(({ chapterId, title }) => ({ chapterId, title })),
+    );
+  }
+  story.$locals.hasPendingChanges = !!draft;
+  return story;
+}
+
+// throws a 400 listing every problem if a chapter's script doesn't fit these
+// characters, e.g. it has dialogue for a character that was removed
+function assertScriptsMatch(
+  characters: Character[],
+  chapters: ChapterDocument[],
+): void {
+  const errors = chapters.flatMap((chapter, index) => {
+    const { script } = chapter.toJSON() as { script: ScriptDto | null };
+    return script
+      ? checkScript(script, characters).map((e) => ({
+          ...e,
+          field: `chapters.${index}.story.${e.field}`,
+        }))
+      : [];
+  });
+  if (errors.length) {
+    throw AppException.validation(
+      errors,
+      "A chapter's script doesn't match the story's characters",
+    );
   }
 }
 

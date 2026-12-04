@@ -130,11 +130,19 @@ export class StoryController {
   @ApiOperation({
     summary: 'Update a story',
     description:
-      'Send only the fields to change. Setting status publishes or unpublishes the story, and publishing it emails the author. Only the author can do this.',
+      'Send only the fields to change. Only the author can do this. ' +
+      'A story that is not published is changed straight away. ' +
+      'On a published story the changes are saved as unpublished changes (hasPendingChanges): readers keep seeing the live story until it is published again. Chapter changes on a published story work the same way. ' +
+      'status "published" first checks every chapter script against the characters, then makes the story live (with any unpublished changes); the first time it also emails the author. ' +
+      'status "draft" unpublishes it, and any unpublished changes are applied since nobody else can see it after that. ' +
+      'The response is the story as the author sees it, including unpublished changes.',
   })
   @ApiObjectIdParam('Story')
   @ApiEnvelope(StoryResponseDto, { description: 'Story updated' })
-  @ApiError(400, 'Invalid id, or a field failed validation')
+  @ApiError(
+    400,
+    "Invalid id, a field failed validation, or publishing would leave a chapter's script using a character the story doesn't have",
+  )
   @ApiError(401, 'Login required')
   @ApiError(403, 'Only the author can change this story')
   @ApiError(404, 'Story not found')
@@ -167,6 +175,29 @@ export class StoryController {
     @CurrentUser() user: UserDocument,
   ) {
     return this.storyService.remove(id, user._id);
+  }
+
+  // throws away the unpublished changes to a published story, author only
+  @Delete(':id/draft')
+  @UseGuards(JwtAuthGuard)
+  @ResponseMessage('Unpublished changes discarded')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Discard unpublished changes',
+    description:
+      'Throws away every change made to a published story (and its chapters) since it was last published, so the author is back to the live version. Only the author can do this.',
+  })
+  @ApiObjectIdParam('Story')
+  @ApiEnvelope(null, { description: 'Unpublished changes discarded' })
+  @ApiError(400, 'The id is not a valid 24-character hex string')
+  @ApiError(401, 'Login required')
+  @ApiError(403, 'Only the author can change this story')
+  @ApiError(404, 'Story not found, or it has no unpublished changes')
+  discardDraft(
+    @Param('id', ParseObjectIdPipe) id: Types.ObjectId,
+    @CurrentUser() user: UserDocument,
+  ) {
+    return this.storyService.discardDraft(id, user._id);
   }
 
   // uploads the story's txt file and returns the updated story, author only

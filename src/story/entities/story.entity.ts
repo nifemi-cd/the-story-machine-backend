@@ -135,12 +135,17 @@ StorySchema.virtual('author', {
 
 // virtuals: true so a populated author is sent back with the story.
 // assets is only for cleaning up, the frontend gets each asset's url when
-// it's uploaded, so it's left out of responses
+// it's uploaded, so it's left out of responses.
+// hasPendingChanges is only set (in $locals, so it's never saved) when the
+// author is the one asking, so nobody else is told about unpublished changes
 StorySchema.set('toJSON', {
   versionKey: false,
   virtuals: true,
-  transform: (_doc, ret) => {
+  transform: (doc, ret) => {
     const { assets: _assets, ...rest } = ret;
-    return rest;
+    const pending = doc.$locals?.hasPendingChanges;
+    return typeof pending === 'boolean'
+      ? { ...rest, hasPendingChanges: pending }
+      : rest;
   },
 });

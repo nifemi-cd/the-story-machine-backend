@@ -8,6 +8,7 @@ import { Chapter } from '../chapter/entities/chapter.entity.js';
 import { Comment } from '../comment/entities/comment.entity.js';
 import { StorageService } from '../storage/storage.service.js';
 import { StoryService } from './story.service.js';
+import { DraftService } from './draft.service.js';
 import { Story } from './entities/story.entity.js';
 import { StoryStatus } from './enums/story-status.enum.js';
 
@@ -48,7 +49,11 @@ describe('StoryService', () => {
     updateOne: vi.fn(),
   };
   const userModel = { exists: vi.fn(), findById: vi.fn() };
-  const chapterModel = { deleteMany: vi.fn() };
+  // find is only used to check the chapters' scripts when publishing
+  const chapterModel = {
+    deleteMany: vi.fn(),
+    find: vi.fn(() => ({ sort: () => execResolving([]) })),
+  };
   const commentModel = { deleteMany: vi.fn() };
   // fake storage so unit tests never upload anything to azure
   const storage = {
@@ -59,6 +64,16 @@ describe('StoryService', () => {
   };
 
   const mailService = { sendTemplate: vi.fn() };
+  // no story has unpublished changes unless a test says otherwise
+  const drafts = {
+    find: vi.fn(),
+    findForStories: vi.fn(),
+    saveFields: vi.fn(),
+    apply: vi.fn(),
+    discard: vi.fn(),
+    removeForStory: vi.fn(),
+    chapterDocs: vi.fn(),
+  };
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -66,6 +81,8 @@ describe('StoryService', () => {
       Promise.resolve({ _id: 'new-id', ...doc }),
     );
     storyModel.updateOne.mockReturnValue(execResolving({}));
+    drafts.find.mockResolvedValue(null);
+    drafts.findForStories.mockResolvedValue(new Map());
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -76,6 +93,7 @@ describe('StoryService', () => {
         { provide: getModelToken(Comment.name), useValue: commentModel },
         { provide: StorageService, useValue: storage },
         { provide: MailService, useValue: mailService },
+        { provide: DraftService, useValue: drafts },
       ],
     }).compile();
 
@@ -84,8 +102,16 @@ describe('StoryService', () => {
 
   // returns a findById mock result for a story with these fields
   // written by the logged in user unless authorId is overridden
+  // $locals is where the service marks hasPendingChanges on a real document
   const storyFound = (fields: object = {}) =>
-    execResolving({ authorId: userId, ...fields });
+    execResolving({ authorId: userId, $locals: {}, ...fields });
+
+  // a story from the logged in user's own list, which gets checked for drafts
+  const ownStory = () => ({
+    _id: new Types.ObjectId(),
+    title: 'a',
+    $locals: {},
+  });
 
   // returns the error a promise rejects with
   const errorFrom = (promise: Promise<unknown>) =>
@@ -170,6 +196,8 @@ describe('StoryService', () => {
     });
 
     it('lists all of your own stories when no status is given', async () => {
+      query.exec.mockResolvedValue([ownStory()]);
+
       await service.findAll(
         { page: 1, limit: 20, authorId },
         new Types.ObjectId(authorId),
@@ -181,6 +209,8 @@ describe('StoryService', () => {
     });
 
     it('lists your own drafts', async () => {
+      query.exec.mockResolvedValue([ownStory()]);
+
       await service.findAll(
         { page: 1, limit: 20, authorId, status: StoryStatus.Draft },
         new Types.ObjectId(authorId),
@@ -264,7 +294,12 @@ describe('StoryService', () => {
     });
 
     it('returns a draft to its author', async () => {
-      const draft = { _id: id, authorId: userId, status: StoryStatus.Draft };
+      const draft = {
+        _id: id,
+        authorId: userId,
+        status: StoryStatus.Draft,
+        $locals: {},
+      };
       storyPopulated(draft);
 
       await expect(service.findOne(id, userId)).resolves.toBe(draft);
@@ -311,13 +346,20 @@ describe('StoryService', () => {
       await expect(service.findWithAuthorName(id)).resolves.toEqual({
         story,
         author: 'mock-author',
+        // only the author gets their draft
+        draft: null,
       });
       expect(userModel.findById).toHaveBeenCalledWith(authorId);
       expect(select).toHaveBeenCalledWith('username');
     });
 
     it('returns a draft to its author', async () => {
-      const draft = { _id: id, authorId: userId, status: StoryStatus.Draft };
+      const draft = {
+        _id: id,
+        authorId: userId,
+        status: StoryStatus.Draft,
+        $locals: {},
+      };
       storyModel.findById.mockReturnValue(execResolving(draft));
       userModel.findById.mockReturnValue({
         select: () => execResolving({ username: 'mock-author' }),
@@ -365,7 +407,7 @@ describe('StoryService', () => {
 
   describe('update', () => {
     const id = new Types.ObjectId();
-    const updated = { _id: id, title: 'New' };
+    const updated = { _id: id, title: 'New', $locals: {} };
 
     beforeEach(() => {
       storyModel.findById.mockReturnValue(
@@ -436,26 +478,28 @@ describe('StoryService', () => {
 
     it('clears publishedAt when a story goes back to draft', async () => {
       storyModel.findById.mockReturnValue(
-        storyFound({ status: StoryStatus.Published }),
+        storyFound({ _id: id, status: StoryStatus.Published }),
       );
 
       await service.update(id, user, { status: StoryStatus.Draft });
 
-      expect(sentChanges()).toEqual({
-        status: StoryStatus.Draft,
-        publishedAt: null,
-      });
+      expect(storyModel.updateOne).toHaveBeenCalledWith(
+        { _id: id },
+        { status: StoryStatus.Draft, publishedAt: null },
+      );
       expect(mailService.sendTemplate).not.toHaveBeenCalled();
     });
 
-    it('keeps the original publishedAt when re-sending the same status', async () => {
+    it('changes nothing when re-sending published with no unpublished changes', async () => {
       storyModel.findById.mockReturnValue(
         storyFound({ status: StoryStatus.Published }),
       );
 
       await service.update(id, user, { status: StoryStatus.Published });
 
-      expect(sentChanges()).toEqual({});
+      expect(storyModel.findByIdAndUpdate).not.toHaveBeenCalled();
+      expect(storyModel.updateOne).not.toHaveBeenCalled();
+      expect(drafts.apply).not.toHaveBeenCalled();
       expect(mailService.sendTemplate).not.toHaveBeenCalled();
     });
 

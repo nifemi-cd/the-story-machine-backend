@@ -109,6 +109,14 @@ export class StoryResponseDto {
   @ApiProperty({ type: [CharacterResponseDto] })
   characters: CharacterResponseDto[];
 
+  @ApiProperty({
+    description:
+      'Only sent to the author: true if a published story has changes that are not live yet. The author is sent the story with those changes on it, everyone else gets the live story.',
+    required: false,
+    example: false,
+  })
+  hasPendingChanges?: boolean;
+
   @ApiProperty({ example: 0 })
   likeCount: number;
 
