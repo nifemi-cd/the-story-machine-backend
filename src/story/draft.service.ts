@@ -104,6 +104,8 @@ export class DraftService {
     // toJSON so each script's flags are a plain object again
     const chapters = draft.toJSON().chapters;
     const ids = chapters.map((c) => c.chapterId);
+    const safeDraftFields = this.toSafeSetFields(draft.fields as Record<string, unknown>);
+    const safeExtra = this.toSafeSetFields(extra);
 
     await this.connection.transaction(async (session) => {
       await this.storyModel
@@ -111,8 +113,8 @@ export class DraftService {
           { _id: storyId },
           {
             $set: {
-              ...draft.fields,
-              ...extra,
+              ...safeDraftFields,
+              ...safeExtra,
               chapterOrder: chapters.map(({ chapterId, title }) => ({
                 chapterId,
                 title,
@@ -142,6 +144,25 @@ export class DraftService {
       }
       await this.draftModel.deleteOne({ _id: draft._id }, { session }).exec();
     });
+  }
+
+  private toSafeSetFields(
+    input: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const safe: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(input)) {
+      if (
+        key.startsWith('$') ||
+        key.includes('.') ||
+        key === '__proto__' ||
+        key === 'constructor' ||
+        key === 'prototype'
+      ) {
+        continue;
+      }
+      safe[key] = value;
+    }
+    return safe;
   }
 
   // throws the unpublished changes away, or a 404 if there aren't any
