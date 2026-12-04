@@ -1,7 +1,7 @@
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import { getConnectionToken } from '@nestjs/mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import type { Connection } from 'mongoose';
 import type { App } from 'supertest/types.js';
 import { AppModule } from '../../src/app.module.js';
@@ -23,7 +23,10 @@ export interface TestApp {
 // starts the full app like main.ts but with an in memory mongo, fake
 // storage and fake email, so tests never touch real data or send anything
 export async function createTestApp(): Promise<TestApp> {
-  const mongo = await MongoMemoryServer.create();
+  // a one node replica set instead of a plain server, since publishing a
+  // story's draft uses a transaction and mongo only allows those on a replica
+  // set (atlas is one)
+  const mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   // has to be set before the app starts. ConfigModule won't overwrite env vars that are already set
   process.env.MONGO_URI = mongo.getUri();
   // otherwise every request gets logged in the test output

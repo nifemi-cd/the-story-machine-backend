@@ -5,6 +5,7 @@ import { lionCharacters, lionScript } from '../../test/fixtures/story-json.js';
 import { AppException } from '../common/exceptions/app.exception.js';
 import { Story, StorySchema } from '../story/entities/story.entity.js';
 import { StoryService } from '../story/story.service.js';
+import { DraftService } from '../story/draft.service.js';
 import type { UserDocument } from '../user/entities/user.entity.js';
 import { ChapterService } from './chapter.service.js';
 import type { ScriptDto } from './dto/script.dto.js';
@@ -79,6 +80,15 @@ describe('ChapterService', () => {
     renameChapter: vi.fn(),
     findWithAuthorName: vi.fn(),
     findOwnStory: vi.fn(),
+    findOwnWithDraft: vi.fn(),
+  };
+  // the draft side, used when the story is published
+  const drafts = {
+    addChapter: vi.fn(),
+    renameChapter: vi.fn(),
+    saveChapterScript: vi.fn(),
+    removeChapter: vi.fn(),
+    chapterDocs: vi.fn(),
   };
 
   beforeEach(async () => {
@@ -86,8 +96,16 @@ describe('ChapterService', () => {
     storyService.findWithAuthorName.mockResolvedValue({
       story,
       author: 'mock-author',
+      draft: null,
     });
     storyService.findOwnStory.mockResolvedValue(story);
+    // the same checks as findOwnStory, for a story with no draft
+    storyService.findOwnWithDraft.mockImplementation(
+      async (id: Types.ObjectId, userId: Types.ObjectId) => ({
+        story: await storyService.findOwnStory(id, userId),
+        draft: null,
+      }),
+    );
     storyService.addChapter.mockResolvedValue(2);
     chapterModel.create.mockImplementation((doc: object) =>
       Promise.resolve(new ChapterModel(doc)),
@@ -98,6 +116,7 @@ describe('ChapterService', () => {
         ChapterService,
         { provide: getModelToken(Chapter.name), useValue: chapterModel },
         { provide: StoryService, useValue: storyService },
+        { provide: DraftService, useValue: drafts },
       ],
     }).compile();
 

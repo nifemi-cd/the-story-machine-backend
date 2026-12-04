@@ -115,6 +115,19 @@ draft and its chapters are only returned to its author: without a login it's a
 `GET /api/v1/story?authorId=<your id>` lists all your own stories when you're
 logged in, add `&status=draft` for only the drafts.
 
+Changes to a **published** story are kept as unpublished changes, so readers
+keep seeing the live version until the author publishes again. `PATCH
+/api/v1/story/:id` and the chapter routes (add, rename, delete, save script)
+save into the story's draft (a separate `drafts` collection) instead of the
+live story. The author is sent the story and chapters with their changes on
+them and `hasPendingChanges: true`; everyone else gets the live version.
+`PATCH` with `status: "published"` checks every chapter script against the
+characters and then makes all the changes live at once in a MongoDB
+transaction, keeping new chapters' ids. `status: "draft"` applies the changes
+and unpublishes the story. `DELETE /api/v1/story/:id/draft` throws the changes
+away. A story that isn't published has no draft: its changes are saved
+straight away, since nobody else can see it.
+
 Creating a story needs a login, and the logged in user becomes its author.
 Changing a story (update, delete, uploading its file) or its chapters (add, rename, delete,
 save script) is only allowed for the story's author, anyone else gets a 403.
@@ -177,8 +190,10 @@ src/
     mail-templates.ts        Lists each email with its subject and values, and fills in its template
     templates/               Each email as .html and .txt with {{key}} placeholders, plus the shared layout.html
   story/                     Stories: create, list, get, update, publish and delete,
-                             plus the .txt draft file and the story's images
-    entities/                Story schema, with its characters, chapter order and image names
+                             plus the .txt draft file, the story's images and unpublished
+                             changes to published stories (draft.service.ts)
+    entities/                Story schema, with its characters, chapter order and image names,
+                             and the Draft schema for unpublished changes
     dto/                     Create, update, list-query, character, asset and response shapes
     enums/                   Story status (draft or published)
   chapter/                   Chapters of a story, returned in the story JSON format
@@ -207,8 +222,10 @@ test/                        End-to-end tests of the whole app, one file per fea
   user.e2e-spec.ts           Users and public profiles
   story.e2e-spec.ts          Stories, their draft file and images
   chapter.e2e-spec.ts        Chapters and their scripts
+  draft.e2e-spec.ts          Unpublished changes to published stories, publishing and discarding them
   comment.e2e-spec.ts        Comments on published stories
-  support/                   Starts the app with an in-memory MongoDB and fake storage and email,
+  support/                   Starts the app with an in-memory MongoDB (a one node replica set, so
+                             transactions work) and fake storage and email,
                              and signs up and logs in test users
   fixtures/                  Example stories from our story JSON docs, used as test data
 docs/                        Vision statement, sprint deliverables and regression testing
