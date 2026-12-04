@@ -255,7 +255,7 @@ export class StoryService {
       await this.drafts.apply(draft);
       draft = null;
     } else if (status === StoryStatus.Draft) {
-      const unpublish = { status, publishedAt: null };
+      const unpublish = { status: StoryStatus.Draft, publishedAt: null };
       if (draft) {
         await this.drafts.apply(draft, unpublish);
         draft = null;
