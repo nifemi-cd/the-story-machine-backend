@@ -104,7 +104,9 @@ export class DraftService {
     // toJSON so each script's flags are a plain object again
     const chapters = draft.toJSON().chapters;
     const ids = chapters.map((c) => c.chapterId);
-    const safeDraftFields = this.toSafeSetFields(draft.fields as Record<string, unknown>);
+    const safeDraftFields = this.toSafeSetFields(
+      draft.fields as Record<string, unknown>,
+    );
     const safeExtra = this.toSafeSetFields(extra);
 
     await this.connection.transaction(async (session) => {
