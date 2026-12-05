@@ -35,13 +35,17 @@ export class DialogueLineDto {
   name: string;
 
   @ApiPropertyOptional({
-    description: 'One of that character\'s emotions; "default" if left out',
+    description:
+      "One of that character's emotions, only on the line that names it. null or left out means keep showing their last emotion",
+    type: String,
+    nullable: true,
     example: 'happy',
   })
+  // IsOptional lets null through
   @IsOptional()
   @IsString()
   @IsNotEmpty()
-  portrait?: string;
+  portrait?: string | null;
 
   @ApiProperty({ type: ScriptTextDto })
   @ValidateNested()
@@ -131,14 +135,34 @@ export class ScriptLineDto {
   choice?: ChoiceOptionDto[];
 
   @ApiPropertyOptional({
-    description: 'Image to switch the background to',
-    example: 'cabin-door.jpg',
+    description: "The name of one of the story's backgrounds to switch to",
+    example: 'Cabin interior',
   })
   @IsOptional()
   @IsString()
   @IsNotEmpty()
   @MaxLength(500)
   background?: string;
+
+  @ApiPropertyOptional({
+    description: 'One of the story characters, who comes on screen',
+    example: 'Dave',
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(50)
+  enter?: string;
+
+  @ApiPropertyOptional({
+    description: 'One of the story characters, who leaves the screen',
+    example: 'Dave',
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(50)
+  exit?: string;
 
   @ApiPropertyOptional({ description: 'line_id to jump to', example: 15 })
   @IsOptional()

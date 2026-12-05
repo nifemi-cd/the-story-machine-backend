@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { Types } from 'mongoose';
 import { createTestApp, type TestApp } from './support/test-app.js';
-import { lionScript } from './fixtures/story-json.js';
+import { lionBackgrounds, lionScript } from './fixtures/story-json.js';
 import { signUpAndLogin } from './support/auth.js';
 
 describe('Chapters (e2e)', () => {
@@ -37,7 +37,7 @@ describe('Chapters (e2e)', () => {
   beforeEach(async () => {
     await testApp.clearDatabase();
     // a chapter needs a story and a story needs an author. the characters
-    // match the ones used in lionScript
+    // and backgrounds match the ones used in lionScript
     ({ auth } = await signUpAndLogin(testApp));
     const story = await api()
       .post('/api/v1/story')
@@ -58,6 +58,7 @@ describe('Chapters (e2e)', () => {
             emotions: [{ emotion: 'thinking' }, { emotion: 'worried' }],
           },
         ],
+        backgrounds: lionBackgrounds.map(({ background }) => ({ background })),
       })
       .expect(201);
     storyId = story.body.data._id;
@@ -330,6 +331,57 @@ describe('Chapters (e2e)', () => {
         .set('Authorization', auth)
         .expect(200);
       expect(loaded.body.data.story).toMatchObject(lionScript);
+    });
+
+    it('saves enter and exit lines, and dialogue that keeps the last emotion', async () => {
+      const id = await createChapter();
+      const script = {
+        flags: {},
+        variables: [],
+        lines: [
+          { line_id: 0, background: 'cabin-interior.jpg' },
+          { line_id: 1, enter: 'Dave' },
+          {
+            line_id: 2,
+            dialogue: {
+              name: 'Dave',
+              portrait: null,
+              text: { words: ['Hello.'] },
+              text_color: null,
+            },
+          },
+          { line_id: 3, exit: 'Dave' },
+          { line_id: 4, end: true },
+        ],
+      };
+
+      await api()
+        .put(`${chaptersUrl()}/${id}/script`)
+        .set('Authorization', auth)
+        .send(script)
+        .expect(200);
+
+      const loaded = await api()
+        .get(`${chaptersUrl()}/${id}`)
+        .set('Authorization', auth)
+        .expect(200);
+      expect(loaded.body.data.story).toStrictEqual(script);
+    });
+
+    it("rejects a background line naming a background the story doesn't have", async () => {
+      const id = await createChapter();
+
+      const res = await api()
+        .put(`${chaptersUrl()}/${id}/script`)
+        .set('Authorization', auth)
+        .send({ lines: [{ line_id: 0, background: 'beach.jpg' }] })
+        .expect(400);
+
+      expect(res.body.errors).toContainEqual({
+        field: 'lines.0.background',
+        message: '"beach.jpg" is not a background in this story',
+        success: false,
+      });
     });
 
     it('rejects a script whose goto_line points past the end', async () => {

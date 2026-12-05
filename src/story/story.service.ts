@@ -10,17 +10,20 @@ import { Chapter } from '../chapter/entities/chapter.entity.js';
 import { Comment } from '../comment/entities/comment.entity.js';
 import { StorageService } from '../storage/storage.service.js';
 import { detectImageType } from '../common/files/image-type.js';
-import { checkScript } from '../chapter/check-script.js';
+import { checkScript, type StoryCast } from '../chapter/check-script.js';
 import type { ChapterDocument } from '../chapter/entities/chapter.entity.js';
 import type { ScriptDto } from '../chapter/dto/script.dto.js';
 import { DraftService } from './draft.service.js';
 import type { DraftDocument } from './entities/draft.entity.js';
+import type { BackgroundDto } from './dto/background.dto.js';
 import type { CharacterDto } from './dto/character.dto.js';
+import type { PictureDto } from './dto/picture.dto.js';
 import { CreateStoryDto } from './dto/create-story.dto.js';
 import { ListStoriesQueryDto } from './dto/list-stories-query.dto.js';
 import { UpdateStoryDto } from './dto/update-story.dto.js';
 import {
   Story,
+  type Background,
   type Character,
   type StoryDocument,
 } from './entities/story.entity.js';
@@ -73,11 +76,15 @@ export class StoryService {
     authorId: Types.ObjectId,
     createStoryDto: CreateStoryDto,
   ): Promise<StoryDocument> {
-    const { characters, ...fields } = createStoryDto;
+    const { characters, backgrounds, ...fields } = createStoryDto;
+    // nothing can be uploaded to a story before it exists, so any image here
+    // isn't one of its own
+    this.assertOwnImages(characters, backgrounds, []);
     return await this.storyModel.create({
       ...fields,
       authorId,
       ...(characters && { characters: toCharacters(characters) }),
+      ...(backgrounds && { backgrounds: toBackgrounds(backgrounds) }),
     });
   }
 
@@ -190,9 +197,11 @@ export class StoryService {
   ): Promise<StoryDocument> {
     const story = await this.findOwnStory(id, user._id);
 
-    const { characters, status, ...fields } = updateStoryDto;
+    const { characters, backgrounds, status, ...fields } = updateStoryDto;
+    this.assertOwnImages(characters, backgrounds, story.assets);
     const changes: Record<string, unknown> = withoutUndefined(fields);
     if (characters) changes.characters = toCharacters(characters);
+    if (backgrounds) changes.backgrounds = toBackgrounds(backgrounds);
 
     if (story.status === StoryStatus.Published) {
       return await this.updatePublished(story, changes, status);
@@ -204,7 +213,13 @@ export class StoryService {
         .sort({ order: 1 })
         .exec();
       assertScriptsMatch(
-        (changes.characters as Character[] | undefined) ?? story.characters,
+        {
+          characters:
+            (changes.characters as Character[] | undefined) ?? story.characters,
+          backgrounds:
+            (changes.backgrounds as Background[] | undefined) ??
+            story.backgrounds,
+        },
         chapters,
       );
       changes.status = status;
@@ -248,10 +263,11 @@ export class StoryService {
       : await this.drafts.find(story._id);
 
     if (status === StoryStatus.Published && draft) {
-      // check the scripts readers are about to get against the characters
-      // they're about to get. withDraft on a copy so story stays the live one
+      // check the scripts readers are about to get against the characters and
+      // backgrounds they're about to get. withDraft on a copy so story stays
+      // the live one
       const next = withDraft(this.storyModel.hydrate(story.toObject()), draft);
-      assertScriptsMatch(next.characters, this.drafts.chapterDocs(draft));
+      assertScriptsMatch(next, this.drafts.chapterDocs(draft));
       await this.drafts.apply(draft);
       draft = null;
     } else if (status === StoryStatus.Draft) {
@@ -265,6 +281,42 @@ export class StoryService {
     }
 
     return withDraft(await this.findStoryById(story._id), draft);
+  }
+
+  // throws a 400 listing every emotion or background whose image isn't one
+  // this story uploaded (assets are its storage names), so a story can't make
+  // readers load pictures from anywhere else
+  private assertOwnImages(
+    characters: CharacterDto[] = [],
+    backgrounds: BackgroundDto[] = [],
+    assets: string[],
+  ): void {
+    const isOwn = (url: string) => {
+      const name = this.storage.nameFromUrl(url, 'assets');
+      return !!name && assets.includes(name);
+    };
+    const pictures = [
+      ...characters.flatMap(({ emotions = [] }, i) =>
+        emotions.map((e, j) => ({
+          field: `characters.${i}.emotions.${j}.image`,
+          image: e.image,
+        })),
+      ),
+      ...backgrounds.map((b, i) => ({
+        field: `backgrounds.${i}.image`,
+        image: b.image,
+      })),
+    ];
+    const errors = pictures
+      .filter(({ image }) => image != null && !isOwn(image))
+      .map(({ field }) => ({
+        field,
+        message: `${field} must be an image uploaded to this story`,
+        success: false,
+      }));
+    if (errors.length) {
+      throw AppException.validation(errors, 'Image not found in this story');
+    }
   }
 
   // throws away the unpublished changes to a published story, returns nothing
@@ -565,15 +617,16 @@ function withDraft(
 }
 
 // throws a 400 listing every problem if a chapter's script doesn't fit these
-// characters, e.g. it has dialogue for a character that was removed
+// characters and backgrounds, e.g. it has dialogue for a character that was
+// removed
 function assertScriptsMatch(
-  characters: Character[],
+  cast: StoryCast,
   chapters: ChapterDocument[],
 ): void {
   const errors = chapters.flatMap((chapter, index) => {
     const { script } = chapter.toJSON() as { script: ScriptDto | null };
     return script
-      ? checkScript(script, characters).map((e) => ({
+      ? checkScript(script, cast).map((e) => ({
           ...e,
           field: `chapters.${index}.story.${e.field}`,
         }))
@@ -582,9 +635,20 @@ function assertScriptsMatch(
   if (errors.length) {
     throw AppException.validation(
       errors,
-      "A chapter's script doesn't match the story's characters",
+      "A chapter's script doesn't match the story's characters or backgrounds",
     );
   }
+}
+
+// returns the picture fields in the shape we save, with the defaults (no
+// picture, centred, 100% zoom) for anything that wasn't sent
+function toPicture({ image, portrait_x, portrait_y, zoom }: PictureDto) {
+  return {
+    image: image ?? null,
+    portrait_x: portrait_x ?? 0,
+    portrait_y: portrait_y ?? 0,
+    zoom: zoom ?? 100,
+  };
 }
 
 // returns the characters in the shape we save
@@ -592,18 +656,23 @@ function assertScriptsMatch(
 // portrait still have something to show
 function toCharacters(characters: CharacterDto[]): Character[] {
   return characters.map(({ name, description, emotions = [] }) => {
-    const names = emotions.map((e) => e.emotion);
-    if (!names.includes('default')) names.unshift('default');
+    const all = emotions.some((e) => e.emotion === 'default')
+      ? emotions
+      : [{ emotion: 'default' }, ...emotions];
     return {
       name,
       description: description ?? null,
-      emotions: names.map((emotion) => ({
-        emotion,
-        portrait_x: null,
-        portrait_y: null,
-      })),
+      emotions: all.map((e) => ({ emotion: e.emotion, ...toPicture(e) })),
     };
   });
+}
+
+// returns the backgrounds in the shape we save
+function toBackgrounds(backgrounds: BackgroundDto[]): Background[] {
+  return backgrounds.map((b) => ({
+    background: b.background,
+    ...toPicture(b),
+  }));
 }
 
 // returns where the story's file is kept in storage

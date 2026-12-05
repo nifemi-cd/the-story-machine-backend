@@ -122,7 +122,7 @@ save into the story's draft (a separate `drafts` collection) instead of the
 live story. The author is sent the story and chapters with their changes on
 them and `hasPendingChanges: true`; everyone else gets the live version.
 `PATCH` with `status: "published"` checks every chapter script against the
-characters and then makes all the changes live at once in a MongoDB
+characters and backgrounds, then makes all the changes live at once in a MongoDB
 transaction, keeping new chapters' ids. `status: "draft"` applies the changes
 and unpublishes the story. `DELETE /api/v1/story/:id/draft` throws the changes
 away. A story that isn't published has no draft: its changes are saved
@@ -135,6 +135,16 @@ story is published, so readers' images keep working. An image uploaded while
 editing (`addedAssets`) is kept when the story is published and deleted when
 the changes are thrown away, or straight away if the author deletes it before
 then.
+
+A story has `characters` (each with `emotions`) and `backgrounds`, shared by
+all its chapters. Every emotion and background has a picture: `image` (a url
+`POST /api/v1/story/:id/asset` returned for **this** story, or `null`; any other
+url is a 400), `portrait_x` and `portrait_y` (how far it's moved, -100 to 100,
+default 0) and `zoom` (50 to 300, default 100). Chapter responses send both
+keyed by name. In a script, `enter` and `exit` lines must name one of the
+story's characters and `background` lines one of its backgrounds. A dialogue
+line's `portrait` is only set where the script names an emotion; `null` means
+keep showing the character's last one.
 
 Creating a story needs a login, and the logged in user becomes its author.
 Changing a story (update, delete, uploading its file) or its chapters (add, rename, delete,
@@ -200,14 +210,14 @@ src/
   story/                     Stories: create, list, get, update, publish and delete,
                              plus the .txt draft file, the story's images and unpublished
                              changes to published stories (draft.service.ts)
-    entities/                Story schema, with its characters, chapter order and image names,
+    entities/                Story schema, with its characters, backgrounds, chapter order and image names,
                              and the Draft schema for unpublished changes
-    dto/                     Create, update, list-query, character, asset and response shapes
+    dto/                     Create, update, list-query, character, background, picture, asset and response shapes
     enums/                   Story status (draft or published)
   chapter/                   Chapters of a story, returned in the story JSON format
     entities/                Chapter schema and the typed chapter script (lines, flags, variables)
     dto/                     Create, update, script and response shapes
-    check-script.ts          Checks a script before saving: line ids, jumps, flags and characters
+    check-script.ts          Checks a script before saving: line ids, jumps, flags, characters and backgrounds
   comment/                   Comments on published stories
     entities/                Comment schema
     dto/                     Create, update and response shapes

@@ -151,8 +151,20 @@ describe('StoryService', () => {
             name: 'Cindy',
             description: 'A light sleeper',
             emotions: [
-              { emotion: 'worried', portrait_x: null, portrait_y: null },
-              { emotion: 'default', portrait_x: null, portrait_y: null },
+              {
+                emotion: 'worried',
+                image: null,
+                portrait_x: 0,
+                portrait_y: 0,
+                zoom: 100,
+              },
+              {
+                emotion: 'default',
+                image: null,
+                portrait_x: 0,
+                portrait_y: 0,
+                zoom: 100,
+              },
             ],
           },
         ],
@@ -456,11 +468,130 @@ describe('StoryService', () => {
             name: 'Dave',
             description: null,
             emotions: [
-              { emotion: 'default', portrait_x: null, portrait_y: null },
-              { emotion: 'angry', portrait_x: null, portrait_y: null },
+              {
+                emotion: 'default',
+                image: null,
+                portrait_x: 0,
+                portrait_y: 0,
+                zoom: 100,
+              },
+              {
+                emotion: 'angry',
+                image: null,
+                portrait_x: 0,
+                portrait_y: 0,
+                zoom: 100,
+              },
             ],
           },
         ],
+      });
+    });
+
+    describe('pictures', () => {
+      const images = 'https://example.blob.core.windows.net/images';
+      const own = `${id.toString()}/dave.png`;
+
+      beforeEach(() => {
+        storyModel.findById.mockReturnValue(
+          storyFound({ status: StoryStatus.Draft, assets: [own] }),
+        );
+        // like the real one: the name after the container, or null
+        storage.nameFromUrl.mockImplementation((url: string) =>
+          url.startsWith(`${images}/`) ? url.slice(images.length + 1) : null,
+        );
+      });
+
+      it('saves pictures and backgrounds, filling in what was left out', async () => {
+        await service.update(id, user, {
+          characters: [
+            {
+              name: 'Dave',
+              emotions: [
+                {
+                  emotion: 'default',
+                  image: `${images}/${own}`,
+                  portrait_x: -12.5,
+                  zoom: 150,
+                },
+              ],
+            },
+          ],
+          backgrounds: [
+            { background: 'Cabin interior', image: `${images}/${own}` },
+          ],
+        });
+
+        expect(sentChanges()).toEqual({
+          characters: [
+            {
+              name: 'Dave',
+              description: null,
+              emotions: [
+                {
+                  emotion: 'default',
+                  image: `${images}/${own}`,
+                  portrait_x: -12.5,
+                  portrait_y: 0,
+                  zoom: 150,
+                },
+              ],
+            },
+          ],
+          backgrounds: [
+            {
+              background: 'Cabin interior',
+              image: `${images}/${own}`,
+              portrait_x: 0,
+              portrait_y: 0,
+              zoom: 100,
+            },
+          ],
+        });
+      });
+
+      it("rejects images that aren't this story's, naming each one, and saves nothing", async () => {
+        const error = await errorFrom(
+          service.update(id, user, {
+            characters: [
+              {
+                name: 'Dave',
+                emotions: [
+                  { emotion: 'default', image: `${images}/${own}` },
+                  { emotion: 'angry', image: 'https://tracker.example/x.png' },
+                ],
+              },
+            ],
+            backgrounds: [
+              {
+                background: 'Cabin',
+                image: `${images}/other-story/cabin.png`,
+              },
+            ],
+          }),
+        );
+
+        expect(error.getStatus()).toBe(400);
+        expect(error.errors?.map((e) => e.field)).toEqual([
+          'characters.0.emotions.1.image',
+          'backgrounds.0.image',
+        ]);
+        expect(storyModel.findByIdAndUpdate).not.toHaveBeenCalled();
+      });
+
+      it('rejects any image on a new story, since nothing is uploaded to it yet', async () => {
+        const error = await errorFrom(
+          service.create(userId, {
+            title: 'New',
+            backgrounds: [{ background: 'Cabin', image: `${images}/${own}` }],
+          }),
+        );
+
+        expect(error.getStatus()).toBe(400);
+        expect(error.errors?.map((e) => e.field)).toEqual([
+          'backgrounds.0.image',
+        ]);
+        expect(storyModel.create).not.toHaveBeenCalled();
       });
     });
 

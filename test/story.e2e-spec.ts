@@ -403,6 +403,137 @@ describe('Stories (e2e)', () => {
         .expect(400);
     });
 
+    describe('pictures on emotions and backgrounds', () => {
+      // uploads a png to the story and returns its url
+      async function uploadPng(id: string) {
+        const res = await api()
+          .post(`/api/v1/story/${id}/asset`)
+          .set('Authorization', auth)
+          .attach('file', png, { filename: 'a.png', contentType: 'image/png' })
+          .expect(201);
+        return res.body.data.url as string;
+      }
+
+      it('saves an uploaded image and where it sits, and sends them back', async () => {
+        const id = await createStory();
+        const url = await uploadPng(id);
+
+        await api()
+          .patch(`/api/v1/story/${id}`)
+          .set('Authorization', auth)
+          .send({
+            characters: [
+              {
+                name: 'Dave',
+                emotions: [
+                  { emotion: 'happy', image: url, portrait_x: 10, zoom: 120 },
+                ],
+              },
+            ],
+            backgrounds: [{ background: 'Cabin interior', image: url }],
+          })
+          .expect(200);
+
+        const res = await api()
+          .get(`/api/v1/story/${id}`)
+          .set('Authorization', auth)
+          .expect(200);
+        expect(res.body.data.characters[0].emotions).toEqual([
+          // added for every character, with no picture
+          {
+            emotion: 'default',
+            image: null,
+            portrait_x: 0,
+            portrait_y: 0,
+            zoom: 100,
+          },
+          {
+            emotion: 'happy',
+            image: url,
+            portrait_x: 10,
+            portrait_y: 0,
+            zoom: 120,
+          },
+        ]);
+        expect(res.body.data.backgrounds).toEqual([
+          {
+            background: 'Cabin interior',
+            image: url,
+            portrait_x: 0,
+            portrait_y: 0,
+            zoom: 100,
+          },
+        ]);
+      });
+
+      it("rejects an image that isn't one of the story's uploads", async () => {
+        const id = await createStory();
+        const otherStory = await createStory('Another');
+        const othersUrl = await uploadPng(otherStory);
+
+        const res = await api()
+          .patch(`/api/v1/story/${id}`)
+          .set('Authorization', auth)
+          .send({ backgrounds: [{ background: 'Cabin', image: othersUrl }] })
+          .expect(400);
+
+        expect(res.body.errors).toEqual([
+          {
+            field: 'backgrounds.0.image',
+            message:
+              'backgrounds.0.image must be an image uploaded to this story',
+            success: false,
+          },
+        ]);
+      });
+
+      it('uses the defaults for positions and zoom sent as null', async () => {
+        const id = await createStory();
+        const unset = { portrait_x: null, portrait_y: null, zoom: null };
+
+        const res = await api()
+          .patch(`/api/v1/story/${id}`)
+          .set('Authorization', auth)
+          .send({
+            characters: [
+              { name: 'Dave', emotions: [{ emotion: 'default', ...unset }] },
+            ],
+            backgrounds: [{ background: 'Cabin', ...unset }],
+          })
+          .expect(200);
+
+        const centred = {
+          image: null,
+          portrait_x: 0,
+          portrait_y: 0,
+          zoom: 100,
+        };
+        expect(res.body.data.characters[0].emotions).toEqual([
+          { emotion: 'default', ...centred },
+        ]);
+        expect(res.body.data.backgrounds).toEqual([
+          { background: 'Cabin', ...centred },
+        ]);
+      });
+
+      it('rejects positions and zoom outside what the editor allows', async () => {
+        const id = await createStory();
+
+        const res = await api()
+          .patch(`/api/v1/story/${id}`)
+          .set('Authorization', auth)
+          .send({
+            backgrounds: [{ background: 'Cabin', portrait_x: 150, zoom: 10 }],
+          })
+          .expect(400);
+
+        expect(res.body.errors.map((e: { field: string }) => e.field)).toEqual([
+          'backgrounds.0.portrait_x',
+          'backgrounds.0.zoom',
+        ]);
+      });
+    });
+
     it('returns 404 for a story that does not exist', async () => {
       await api()
         .patch(`/api/v1/story/${missingId}`)

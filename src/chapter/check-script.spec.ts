@@ -2,9 +2,9 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { model, Types } from 'mongoose';
 import {
-  belugaCharacters,
+  belugaCast,
   belugaScript,
-  lionCharacters,
+  lionCast,
   lionScript,
 } from '../../test/fixtures/story-json.js';
 import { toFieldErrors } from '../common/pipes/validation.pipe.js';
@@ -25,18 +25,18 @@ async function parse(input: object) {
 // copy so changing it in one test doesn't affect the others
 const copy = (value: object) => structuredClone(value) as ScriptDto;
 
-async function problems(input: object, characters = lionCharacters) {
+async function problems(input: object, cast = lionCast) {
   const { dto, fields } = await parse(input);
   expect(fields).toEqual([]);
-  return checkScript(dto, characters).map((e) => e.field);
+  return checkScript(dto, cast).map((e) => e.field);
 }
 
 describe('ScriptDto and checkScript', () => {
   it.each([
-    ['The Lion at the Door', lionScript, lionCharacters],
-    ['the sprint-1 Team Beluga example', belugaScript, belugaCharacters],
-  ])('accept %s', async (_, script, characters) => {
-    expect(await problems(script, characters)).toEqual([]);
+    ['The Lion at the Door', lionScript, lionCast],
+    ['the sprint-1 Team Beluga example', belugaScript, belugaCast],
+  ])('accept %s', async (_, script, cast) => {
+    expect(await problems(script, cast)).toEqual([]);
   });
 
   it.each([
@@ -87,7 +87,7 @@ describe('ScriptDto and checkScript', () => {
   it('rejects a line with no kind or with two', async () => {
     const script = copy(lionScript);
     script.lines[0] = { line_id: 0 };
-    script.lines[1].background = 'a.jpg';
+    script.lines[1].background = 'cabin-door.jpg';
 
     expect(await problems(script)).toEqual(['lines.0', 'lines.1']);
   });
@@ -130,6 +130,34 @@ describe('ScriptDto and checkScript', () => {
     ]);
   });
 
+  it('accepts a dialogue line that keeps the last emotion (portrait null)', async () => {
+    const script = copy(lionScript);
+    script.lines[2].dialogue!.portrait = null;
+
+    expect(await problems(script)).toEqual([]);
+  });
+
+  it('accepts enter and exit lines for story characters', async () => {
+    const script = copy(lionScript);
+    script.lines[1] = { line_id: 1, enter: 'Dave' };
+    script.lines[3] = { line_id: 3, exit: 'Dave' };
+
+    expect(await problems(script)).toEqual([]);
+  });
+
+  it('rejects enter, exit and background lines naming things the story does not have', async () => {
+    const script = copy(lionScript);
+    script.lines[1] = { line_id: 1, enter: 'Bob' };
+    script.lines[3] = { line_id: 3, exit: 'Bob' };
+    script.lines[8].background = 'beach.jpg';
+
+    expect(await problems(script)).toEqual([
+      'lines.1.enter',
+      'lines.3.exit',
+      'lines.8.background',
+    ]);
+  });
+
   it('rejects badly formed flags', async () => {
     const script = copy(lionScript) as { flags: Record<string, unknown> };
     script.flags = {
@@ -155,12 +183,25 @@ describe('toStoredScript', () => {
       line_id: 0,
       dialogue: {
         name: 'Arthur',
-        portrait: 'default',
+        // left out means keep the last emotion, same as null
+        portrait: null,
         text: { words: belugaScript.lines[0].dialogue!.text.words },
         text_color: null,
       },
     });
     expect(stored.lines[2].prose).toMatchObject({ text_color: null });
+  });
+
+  it('keeps enter and exit lines', async () => {
+    const script = copy(lionScript);
+    script.lines[1] = { line_id: 1, enter: 'Dave' };
+    script.lines[3] = { line_id: 3, exit: 'Dave' };
+    const { dto } = await parse(script);
+
+    const stored = toStoredScript(dto);
+
+    expect(stored.lines[1]).toEqual({ line_id: 1, enter: 'Dave' });
+    expect(stored.lines[3]).toEqual({ line_id: 3, exit: 'Dave' });
   });
 
   it('is stored and returned exactly as the contract describes', async () => {
