@@ -254,7 +254,7 @@ export class StoryController {
   @ApiOperation({
     summary: 'Upload an image for the story',
     description:
-      "Saves a PNG, JPEG or WebP image of up to 5 MB and returns its url. The type is checked from the file's contents, not the type sent with it. Anyone with the url can open the image. Only the author can do this.",
+      "Saves a PNG, JPEG or WebP image of up to 5 MB and returns its url. The type is checked from the file's contents, not the type sent with it. Anyone with the url can open the image. On a published story the image is part of the unpublished changes: it stays if the story is published again, and is deleted if the changes are discarded. Only the author can do this.",
   })
   @ApiObjectIdParam('Story')
   @ApiConsumes('multipart/form-data')
@@ -290,7 +290,7 @@ export class StoryController {
   @ApiOperation({
     summary: 'Delete an image from the story',
     description:
-      'Deletes the image with this url. The url has to be one that POST /story/:id/asset returned for this story. Only the author can do this.',
+      'Deletes the image with this url. The url has to be one that POST /story/:id/asset returned for this story. On a published story, an image uploaded since it was last published is deleted straight away, but one the live story uses is kept for readers until the story is published again (and kept for good if the changes are discarded). Deleting it twice before then is a 404. Only the author can do this.',
   })
   @ApiObjectIdParam('Story')
   @ApiEnvelope(null, { description: 'Asset deleted' })

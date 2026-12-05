@@ -128,6 +128,14 @@ and unpublishes the story. `DELETE /api/v1/story/:id/draft` throws the changes
 away. A story that isn't published has no draft: its changes are saved
 straight away, since nobody else can see it.
 
+Images follow the same rule. On a published story, `DELETE
+/api/v1/story/:id/asset` doesn't delete an image the live story uses: the
+draft remembers it (`removedAssets`) and its file is only deleted once the
+story is published, so readers' images keep working. An image uploaded while
+editing (`addedAssets`) is kept when the story is published and deleted when
+the changes are thrown away, or straight away if the author deletes it before
+then.
+
 Creating a story needs a login, and the logged in user becomes its author.
 Changing a story (update, delete, uploading its file) or its chapters (add, rename, delete,
 save script) is only allowed for the story's author, anyone else gets a 403.

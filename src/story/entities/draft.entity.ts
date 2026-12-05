@@ -52,6 +52,18 @@ export class Draft {
   @Prop({ type: [DraftChapterSchema], default: [] })
   chapters: DraftChapter[];
 
+  // images uploaded while editing (names as in story.assets). they're already
+  // on story.assets, so deleting the story still deletes them. thrown away
+  // with the draft, kept when it's published
+  @Prop({ type: [String], default: [] })
+  addedAssets: string[];
+
+  // live images the author deleted while editing. the files stay until the
+  // story is published so readers' images keep working, and stay for good if
+  // the draft is thrown away
+  @Prop({ type: [String], default: [] })
+  removedAssets: string[];
+
   createdAt: Date;
   updatedAt: Date;
 }

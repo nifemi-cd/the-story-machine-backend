@@ -4,6 +4,7 @@ import { getModelToken } from '@nestjs/mongoose';
 import { createTestApp, type TestApp } from './support/test-app.js';
 import { signUpAndLogin, type LoggedInUser } from './support/auth.js';
 import { Draft } from '../src/story/entities/draft.entity.js';
+import { Story } from '../src/story/entities/story.entity.js';
 
 // Changes to a published story (and its chapters) are kept as unpublished
 // changes until the author publishes again, so readers never see half
@@ -362,6 +363,127 @@ describe('Unpublished changes to a published story (e2e)', () => {
         .set('Authorization', grace.auth)
         .expect(403);
       expect((await seenBy(ada)).story.hasPendingChanges).toBe(true);
+    });
+  });
+
+  describe('images (POST and DELETE /story/:id/asset)', () => {
+    // a png's first bytes, all the upload check looks at
+    const png = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01,
+    ]);
+    const prefix = 'https://fake.blob.local/images/';
+    const stories = () =>
+      testApp.app.get<Model<Story>>(getModelToken(Story.name));
+
+    // uploads a png as Ada and returns its storage name
+    async function upload() {
+      const res = await api()
+        .post(`${storyUrl()}/asset`)
+        .set('Authorization', ada.auth)
+        .attach('file', png, { filename: 'a.png', contentType: 'image/png' })
+        .expect(201);
+      return (res.body.data.url as string).replace(prefix, '');
+    }
+    const deleteImage = (name: string) =>
+      api()
+        .delete(`${storyUrl()}/asset`)
+        .set('Authorization', ada.auth)
+        .query({ url: `${prefix}${name}` });
+    const discard = () =>
+      api()
+        .delete(`${storyUrl()}/draft`)
+        .set('Authorization', ada.auth)
+        .expect(200);
+    const fileExists = (name: string) => testApp.storage.files.has(name);
+    const storyAssets = async () =>
+      (await stories().findById(storyId).orFail().exec()).assets;
+
+    // an image the live story uses, uploaded before it was published
+    async function liveImage() {
+      await patchStory({ status: 'draft' }).expect(200);
+      const name = await upload();
+      await publish().expect(200);
+      return name;
+    }
+
+    it('keeps a live image the author deletes until the story is published', async () => {
+      const name = await liveImage();
+
+      await deleteImage(name).expect(200);
+
+      // readers still see the live story, which uses it
+      expect(fileExists(name)).toBe(true);
+      expect((await seenBy(ada)).story.hasPendingChanges).toBe(true);
+
+      await publish().expect(200);
+
+      expect(fileExists(name)).toBe(false);
+      expect(await storyAssets()).toEqual([]);
+    });
+
+    it('keeps a live image the author deleted when the changes are thrown away', async () => {
+      const name = await liveImage();
+      await deleteImage(name).expect(200);
+
+      await discard();
+
+      expect(fileExists(name)).toBe(true);
+      expect(await storyAssets()).toEqual([name]);
+      // and it can be deleted again from scratch
+      await deleteImage(name).expect(200);
+    });
+
+    it('returns 404 when the same live image is deleted twice', async () => {
+      const name = await liveImage();
+      await deleteImage(name).expect(200);
+
+      const res = await deleteImage(name).expect(404);
+
+      expect(res.body.message).toBe('Asset not found');
+    });
+
+    it('keeps an image uploaded while editing when the story is published', async () => {
+      const name = await upload();
+      expect((await seenBy(ada)).story.hasPendingChanges).toBe(true);
+
+      await publish().expect(200);
+
+      expect(fileExists(name)).toBe(true);
+      expect(await storyAssets()).toEqual([name]);
+      expect(await drafts().countDocuments()).toBe(0);
+    });
+
+    it('deletes an image uploaded while editing when the changes are thrown away', async () => {
+      const name = await upload();
+
+      await discard();
+
+      expect(fileExists(name)).toBe(false);
+      expect(await storyAssets()).toEqual([]);
+    });
+
+    it('deletes an image uploaded and deleted while editing straight away', async () => {
+      const name = await upload();
+
+      await deleteImage(name).expect(200);
+
+      expect(fileExists(name)).toBe(false);
+      expect(await storyAssets()).toEqual([]);
+      // nothing left for publishing to delete
+      expect((await drafts().findOne().orFail().exec()).removedAssets).toEqual(
+        [],
+      );
+    });
+
+    it('deletes every image when the story is deleted mid edit', async () => {
+      const live = await liveImage();
+      await deleteImage(live).expect(200);
+      const added = await upload();
+
+      await api().delete(storyUrl()).set('Authorization', ada.auth).expect(200);
+
+      expect(fileExists(live)).toBe(false);
+      expect(fileExists(added)).toBe(false);
     });
   });
 

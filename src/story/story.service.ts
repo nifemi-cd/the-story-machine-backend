@@ -320,7 +320,7 @@ export class StoryService {
     }
     // check before uploading so we don't store images for stories that don't
     // exist or that belong to someone else
-    await this.findOwnStory(id, userId);
+    const story = await this.findOwnStory(id, userId);
 
     // a new name every time so a story can have many images. the extension
     // comes from the real type, never from the name the client sent
@@ -340,6 +340,11 @@ export class StoryService {
       await this.storage.delete(name, 'assets');
       throw AppException.notfound('Story not found');
     }
+    // on a published story it's part of the unpublished changes, so throwing
+    // them away deletes it again
+    if (story.status === StoryStatus.Published) {
+      await this.drafts.addAsset(id, name);
+    }
     return { url };
   }
 
@@ -347,6 +352,8 @@ export class StoryService {
   // only the story's author can do this
   // takes it off the story first, so if deleting the file fails we're left
   // with a leftover file nobody can see instead of a story with a broken image
+  // on a published story readers may still be using it, so the draft decides
+  // when it's really deleted (see DraftService.removeAsset)
   async deleteAsset(
     id: Types.ObjectId,
     userId: Types.ObjectId,
@@ -359,6 +366,10 @@ export class StoryService {
     const name = this.storage.nameFromUrl(url, 'assets');
     if (!name || !story.assets.includes(name)) {
       throw AppException.notfound('Asset not found');
+    }
+    if (story.status === StoryStatus.Published) {
+      await this.drafts.removeAsset(id, name);
+      return;
     }
 
     await this.storyModel
