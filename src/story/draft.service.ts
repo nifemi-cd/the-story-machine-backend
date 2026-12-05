@@ -7,6 +7,7 @@ import {
   type ChapterDocument,
 } from '../chapter/entities/chapter.entity.js';
 import type { Script } from '../chapter/entities/script.entity.js';
+import { StorageService } from '../storage/storage.service.js';
 import { Draft, type DraftDocument } from './entities/draft.entity.js';
 import { Story } from './entities/story.entity.js';
 
@@ -19,6 +20,7 @@ export class DraftService {
     @InjectModel(Story.name) private readonly storyModel: Model<Story>,
     @InjectModel(Chapter.name) private readonly chapterModel: Model<Chapter>,
     @InjectConnection() private readonly connection: Connection,
+    private readonly storage: StorageService,
   ) {}
 
   // returns the story's draft, or null if it has no unpublished changes
@@ -93,14 +95,55 @@ export class DraftService {
     });
   }
 
+  // remembers an image uploaded while editing, so throwing the draft away
+  // deletes it again. name is as in story.assets, where it's already been added
+  async addAsset(storyId: Types.ObjectId, name: string): Promise<void> {
+    await this.ensure(storyId);
+    await this.update({ storyId }, { $addToSet: { addedAssets: name } });
+  }
+
+  // the author deleted one of the story's images while editing. name is one
+  // of story.assets
+  // an image uploaded during this draft is deleted straight away since readers
+  // never saw it. a live image is only marked, and deleted once the story is
+  // published. marking it twice is a 404, like deleting it twice
+  async removeAsset(storyId: Types.ObjectId, name: string): Promise<void> {
+    const added = await this.draftModel
+      .findOneAndUpdate(
+        { storyId, addedAssets: name },
+        { $pull: { addedAssets: name } },
+      )
+      .exec();
+    if (added) {
+      await this.storyModel
+        .updateOne({ _id: storyId }, { $pull: { assets: name } })
+        .exec();
+      await this.storage.delete(name, 'assets');
+      return;
+    }
+
+    await this.ensure(storyId);
+    const { modifiedCount } = await this.draftModel
+      .updateOne(
+        { storyId, removedAssets: { $ne: name } },
+        { $push: { removedAssets: name } },
+      )
+      .exec();
+    if (modifiedCount === 0) {
+      throw AppException.notfound('Asset not found');
+    }
+  }
+
   // makes the draft live and deletes it, all in one transaction so readers
   // see either the old story or the new one, never half of each.
   // extra is more story fields to set at the same time, e.g. a new status
+  // images the author deleted are deleted after the transaction, since a
+  // deleted file can't be put back if the transaction fails
   async apply(
     draft: DraftDocument,
     extra: Record<string, unknown> = {},
   ): Promise<void> {
-    const { storyId } = draft;
+    const { storyId, removedAssets } = draft;
     // toJSON so each script's flags are a plain object again
     const chapters = draft.toJSON().chapters;
     const ids = chapters.map((c) => c.chapterId);
@@ -122,6 +165,7 @@ export class DraftService {
                 title,
               })),
             },
+            $pull: { assets: { $in: removedAssets } },
           },
           // the story schema checks the fields, e.g. a title that's too long
           { session, runValidators: true },
@@ -146,6 +190,7 @@ export class DraftService {
       }
       await this.draftModel.deleteOne({ _id: draft._id }, { session }).exec();
     });
+    await this.deleteAssetFiles(removedAssets);
   }
 
   private toSafeSetFields(
@@ -168,13 +213,29 @@ export class DraftService {
   }
 
   // throws the unpublished changes away, or a 404 if there aren't any
+  // images uploaded while editing are deleted too, live images the author
+  // deleted are kept since the live story still uses them
   async discard(storyId: Types.ObjectId): Promise<void> {
-    const { deletedCount } = await this.draftModel
-      .deleteOne({ storyId })
-      .exec();
-    if (deletedCount === 0) {
+    const draft = await this.draftModel.findOneAndDelete({ storyId }).exec();
+    if (!draft) {
       throw AppException.notfound('This story has no unpublished changes');
     }
+    const { addedAssets } = draft;
+    if (addedAssets.length) {
+      await this.storyModel
+        .updateOne(
+          { _id: storyId },
+          { $pull: { assets: { $in: addedAssets } } },
+        )
+        .exec();
+      await this.deleteAssetFiles(addedAssets);
+    }
+  }
+
+  // storage.delete logs failures instead of throwing, so one stuck image
+  // can't stop the rest from being deleted
+  private async deleteAssetFiles(names: string[]): Promise<void> {
+    await Promise.all(names.map((name) => this.storage.delete(name, 'assets')));
   }
 
   // deletes the draft if there is one, for when the story is deleted

@@ -73,6 +73,8 @@ describe('StoryService', () => {
     discard: vi.fn(),
     removeForStory: vi.fn(),
     chapterDocs: vi.fn(),
+    addAsset: vi.fn(),
+    removeAsset: vi.fn(),
   };
 
   beforeEach(async () => {
@@ -712,6 +714,23 @@ describe('StoryService', () => {
         { _id: id },
         { $push: { assets: name } },
       );
+      // not published, so there's no draft to throw it away with
+      expect(drafts.addAsset).not.toHaveBeenCalled();
+    });
+
+    it("also records the image on a published story's draft", async () => {
+      storyModel.findById.mockReturnValue(
+        storyFound({ _id: id, status: StoryStatus.Published }),
+      );
+
+      await service.uploadAsset(id, userId, image(pngBytes));
+
+      const name = storage.upload.mock.calls[0][0] as string;
+      expect(storyModel.updateOne).toHaveBeenCalledWith(
+        { _id: id },
+        { $push: { assets: name } },
+      );
+      expect(drafts.addAsset).toHaveBeenCalledWith(id, name);
     });
 
     it('takes the type from the bytes, not the type the client sent', async () => {
@@ -803,6 +822,19 @@ describe('StoryService', () => {
         { $pull: { assets: name } },
       );
       expect(storage.delete).toHaveBeenCalledWith(name, 'assets');
+      expect(drafts.removeAsset).not.toHaveBeenCalled();
+    });
+
+    it('leaves deleting to the draft on a published story', async () => {
+      storyModel.findById.mockReturnValue(
+        storyFound({ _id: id, assets: [name], status: StoryStatus.Published }),
+      );
+
+      await service.deleteAsset(id, userId, url);
+
+      expect(drafts.removeAsset).toHaveBeenCalledWith(id, name);
+      expect(storyModel.updateOne).not.toHaveBeenCalled();
+      expect(storage.delete).not.toHaveBeenCalled();
     });
 
     it.each([
