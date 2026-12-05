@@ -1,7 +1,11 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { model, Types } from 'mongoose';
-import { lionCharacters, lionScript } from '../../test/fixtures/story-json.js';
+import {
+  lionBackgrounds,
+  lionCharacters,
+  lionScript,
+} from '../../test/fixtures/story-json.js';
 import { AppException } from '../common/exceptions/app.exception.js';
 import { Story, StorySchema } from '../story/entities/story.entity.js';
 import { StoryService } from '../story/story.service.js';
@@ -32,6 +36,7 @@ describe('ChapterService', () => {
     authorId: new Types.ObjectId(),
     title: 'The Lion at the Door',
     characters: lionCharacters,
+    backgrounds: lionBackgrounds,
   });
 
   // the logged in user, who wrote the story. writes use their username as
@@ -58,6 +63,9 @@ describe('ChapterService', () => {
     chapter_name: 'Chapter 1',
   };
   const characters = { Dave: lionCharacters[0], Cindy: lionCharacters[1] };
+  const backgrounds = Object.fromEntries(
+    lionBackgrounds.map((b) => [b.background, b]),
+  );
   const emptyScript = { flags: {}, variables: [], lines: [] };
 
   // find() is chained (sort, skip, limit) so each step returns the same mock
@@ -153,6 +161,7 @@ describe('ChapterService', () => {
         ...summary,
         chapter_id: expect.any(String),
         characters,
+        backgrounds,
         story: emptyScript,
       });
     });
@@ -260,6 +269,7 @@ describe('ChapterService', () => {
       expect(asJson(result)).toStrictEqual({
         ...summary,
         characters,
+        backgrounds,
         story: lionScript,
       });
     });
@@ -389,6 +399,7 @@ describe('ChapterService', () => {
       expect(asJson(result)).toStrictEqual({
         ...summary,
         characters,
+        backgrounds,
         story: lionScript,
       });
     });

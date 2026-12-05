@@ -12,9 +12,9 @@ This runs both groups of tests together and produces one coverage report:
 
 | Group     | Files | Tests   | What it checks                                                                                                                                                                                 |
 | --------- | ----- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unit      | 30    | 289     | One service, controller, guard, DTO or schema at a time, with MongoDB, Azure and email replaced by mocks                                                                                        |
-| End-to-end | 7    | 207     | The whole app started the way it runs in production, sent real HTTP requests to every route, against a throwaway in-memory MongoDB with fake file storage and email (`test/support/`)             |
-| **Total** | **37** | **496** |                                                                                                                                                                                                |
+| Unit      | 30    | 300     | One service, controller, guard, DTO or schema at a time, with MongoDB, Azure and email replaced by mocks                                                                                        |
+| End-to-end | 7    | 213     | The whole app started the way it runs in production, sent real HTTP requests to every route, against a throwaway in-memory MongoDB with fake file storage and email (`test/support/`)             |
+| **Total** | **37** | **513** |                                                                                                                                                                                                |
 
 The end-to-end tests cover auth (login, `/me`, forgot and reset password), users, stories (including uploading and deleting their images, and unpublished changes to published stories), chapters, comments and the root route. Across them, they check the error cases as well as the happy path: invalid ids (400), not logged in (401), someone else's story or chapter, or a non-admin on an admin route (403), missing records (404) and fields a client isn't allowed to send.
 
@@ -45,7 +45,7 @@ We run **every test, every time**, instead of picking a subset based on what cha
 
 ## 4 How long it takes
 
-- **Regression suite alone:** about **53 seconds** on a laptop (`npm run test:cov`: 496 tests in 37 files). The tests run in parallel, so the total test time (about 196 seconds) is spread across several CPU cores. The first run on a new machine is slower because it has to download the in-memory MongoDB binary.
+- **Regression suite alone:** about **53 seconds** on a laptop (`npm run test:cov`: 513 tests in 37 files). The tests run in parallel, so the total test time (about 193 seconds) is spread across several CPU cores. The first run on a new machine is slower because it has to download the in-memory MongoDB binary.
 - **Full CI job on GitHub Actions** (install, lint, format, type check, tests, build, audit): about 2 minutes per run, show on each run on the [Actions page](https://github.com/nifemi-cd/the-story-machine-backend/actions/workflows/ci.yml).
 
 Since a full CI run takes about 2 minutes, running the whole suite on every pull request costs us very little. If the suite grows enough to slow down reviews, we plan to run only the fast unit tests on every PR update and keep the full suite for merges into develop, staging and main.
@@ -60,7 +60,7 @@ Since a full CI run takes about 2 minutes, running the whole suite on every pull
 
 ## 6 Recent results
 
-- **Latest local run (05/12/2026):** 37 test files, **496 / 496 tests passed** in 52.7 s.
+- **Latest local run (05/12/2026):** 37 test files, **513 / 513 tests passed** in 52.7 s.
 - **Latest CI run (04/12/2026):** [CI run for PR #43](https://github.com/nifemi-cd/the-story-machine-backend/actions/runs/47278859349), which includes the story image routes and unpublished changes to published stories. All checks passed, with the coverage table on its summary page. Tests added locally since then aren't in it yet, so the local run above can show more tests.
 
 Every CI run now posts its **coverage table on the run's summary page**, and the full HTML coverage report can be downloaded from that run as the `coverage-report` artifact (kept for 30 days). Each run has its own evidence; nobody has to copy numbers in by hand.
@@ -71,10 +71,10 @@ Coverage counts every file in `src/`, including files no test loads, so the perc
 
 | Metric     | Covered   | %          |
 | ---------- | --------- | ---------- |
-| Lines      | 961 / 970 | **99.1%**  |
-| Statements | 982 / 994 | **98.8%**  |
-| Functions  | 249 / 253 | **98.4%**  |
-| Branches   | 419 / 470 | **89.1%**  |
+| Lines      | 1012 / 1021 | **99.1%**  |
+| Statements | 1036 / 1048 | **98.9%**  |
+| Functions  | 264 / 268 | **98.5%**  |
+| Branches   | 457 / 511 | **89.4%**  |
 
 **What the numbers mean:**
 

@@ -3,7 +3,6 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayUnique,
-  Equals,
   IsArray,
   IsNotEmpty,
   IsOptional,
@@ -11,40 +10,20 @@ import {
   MaxLength,
   ValidateNested,
 } from 'class-validator';
+import { PictureDto } from './picture.dto.js';
 
 // trim first so a name that's only spaces fails IsNotEmpty
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 
-// portrait_x and portrait_y aren't used yet, so they're only allowed as null
-export class EmotionDto {
+// one portrait: its name plus the picture and where it sits (see PictureDto)
+export class EmotionDto extends PictureDto {
   @ApiProperty({ example: 'angry', maxLength: 50 })
   @Transform(trim)
   @IsString()
   @IsNotEmpty()
   @MaxLength(50)
   emotion: string;
-
-  @ApiPropertyOptional({
-    description: 'Not used yet; must be null',
-    type: Number,
-    nullable: true,
-    example: null,
-  })
-  // IsOptional lets null through, anything else gets caught by Equals(null)
-  @IsOptional()
-  @Equals(null)
-  portrait_x?: null;
-
-  @ApiPropertyOptional({
-    description: 'Not used yet; must be null',
-    type: Number,
-    nullable: true,
-    example: null,
-  })
-  @IsOptional()
-  @Equals(null)
-  portrait_y?: null;
 }
 
 export class CharacterDto {

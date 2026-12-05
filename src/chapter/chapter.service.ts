@@ -22,10 +22,14 @@ export interface ChapterView {
   chapter_id: string;
   chapter_name: string;
   characters: Record<string, unknown>;
+  backgrounds: Record<string, unknown>;
   story: unknown;
 }
 
-export type ChapterSummary = Omit<ChapterView, 'characters' | 'story'>;
+export type ChapterSummary = Omit<
+  ChapterView,
+  'characters' | 'backgrounds' | 'story'
+>;
 
 // In the database a chapter's name is "title" and its script is "script".
 // The API uses the contract names (chapter_name and story) instead, so the
@@ -281,7 +285,7 @@ export class ChapterService {
     story: StoryDocument,
     prefix = '',
   ): void {
-    const errors = checkScript(script, story.characters);
+    const errors = checkScript(script, story);
     if (errors.length) {
       throw AppException.validation(
         errors.map((e) => ({ ...e, field: `${prefix}${e.field}` })),
@@ -314,12 +318,13 @@ function toView(
 ): ChapterView {
   // toJSON turns the flags Map into a normal object
   const { script } = chapter.toJSON();
+  const { characters, backgrounds } = story.toJSON();
   return {
     ...toSummary(chapter, story, author),
     // we store characters as a list but the contract wants them keyed by name
-    characters: Object.fromEntries(
-      story.toJSON().characters.map((c) => [c.name, c]),
-    ),
+    characters: Object.fromEntries(characters.map((c) => [c.name, c])),
+    // the same for backgrounds, so a background line can find its picture
+    backgrounds: Object.fromEntries(backgrounds.map((b) => [b.background, b])),
     // no script yet means an empty one, which the reader shows as the end screen
     story: script ?? { flags: {}, variables: [], lines: [] },
   };

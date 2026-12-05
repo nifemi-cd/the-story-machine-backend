@@ -300,7 +300,7 @@ describe('Unpublished changes to a published story (e2e)', () => {
       const res = await publish().expect(400);
 
       expect(res.body.message).toBe(
-        "A chapter's script doesn't match the story's characters",
+        "A chapter's script doesn't match the story's characters or backgrounds",
       );
       expect(res.body.errors).toContainEqual(
         expect.objectContaining({
