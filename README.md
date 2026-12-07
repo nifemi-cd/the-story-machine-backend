@@ -1,9 +1,8 @@
 # The Story Machine - Backend
 
-The Story Machine is intended to be a community platform for creating,
-publishing, reading, and discussing interactive stories. Readers will be able to
-shape stories through their choices, connecting authors and readers around
-shared storytelling.
+The Story Machine is a community platform for creating, publishing, reading and
+discussing interactive stories. Readers shape stories through their choices,
+connecting authors and readers around shared storytelling.
 
 ## Project overview
 
@@ -14,7 +13,7 @@ with Swagger at `/api/docs`. It currently provides:
 - **Users:** registering, public profiles, and listing and updating users
   (listing every user is for admins only).
 - **Auth:** logging in with a JWT, the logged in user (`/auth/me`), and
-  forgot and reset password.
+  forgot and reset password, rate limited per IP address.
 - **Stories:** creating, listing, reading, updating, publishing and deleting
   stories. Only a story's author can change it.
 - **Story files:** uploading and downloading a story's `.txt` draft, and
@@ -45,7 +44,6 @@ npm ci
 Create a `.env` file in the project root based on `.env.example`, then set the
 values for your local environment:
 
-values for the current enviroment
 ```dotenv
 PORT = <port>
 MONGO_URI = <uri>
@@ -75,6 +73,11 @@ missing, but the API doesn't make the images one public itself.
 is how many seconds a login lasts (1 hour if left out), and
 `PASSWORD_RESET_URL` is the frontend page the reset link points to.
 
+`CORS_ORIGIN` is a comma separated list of the frontend urls allowed to call
+the API from a browser (`http://localhost:4200` if left out), e.g.
+`CORS_ORIGIN=http://localhost:4200,https://<frontend url>`. The deployed API
+needs the deployed frontend's url in it.
+
 Emails (welcome, password reset and story published) are sent through
 [Brevo](https://www.brevo.com) once `BREVO_API_KEY` and `BREVO_SENDER_EMAIL`
 are set. Without them nothing is sent, and outside production the email,
@@ -91,23 +94,50 @@ Start the app in watch mode:
 npm run start:dev
 ```
 
-The server listens on port `4563` by default, or on the port set in `PORT`.
-Routes use the `/api` prefix and URI version `v1`; for example:
+The server listens on port `3000` by default, or on the port set in `PORT`
+(the deployed container uses `PORT=4563`, the port the `Dockerfile` exposes).
+Routes use the `/api` prefix and URI version `v1`. Swagger at `/api/docs` has
+every route with its request and response shapes; in short:
 
 - `GET /api/v1` — root greeting
-- `POST /api/v1/user` — create-user scaffold
-- `GET /api/v1/user` — list users (admins only)
-- `GET /api/v1/user/:id` — get a user by id (admins only)
-- `PATCH /api/v1/user` — update your own profile (logged in)
-- `PATCH /api/v1/user/:id` — update any user's profile (admins only)
-- `POST /api/v1/auth/login` — log in with email and password, returns a token
-- `POST /api/v1/auth/forgot-password` — send a password reset link
-- `POST /api/v1/auth/reset-password` — set a new password with the reset token
-- `GET /api/v1/auth/me` — the logged in user (send `Authorization: Bearer <token>`)
-- `POST /api/v1/story/:storyId/comment` — comment on a published story (logged in)
-- `GET /api/v1/story/:storyId/comment?page=1&limit=20` — list a published story's comments, newest first
-- `PATCH /api/v1/story/:storyId/comment/:commentId` — edit your own comment (logged in)
-- `DELETE /api/v1/story/:storyId/comment/:commentId` — delete your own comment (logged in)
+- Users
+  - `POST /api/v1/user` — register a new user
+  - `GET /api/v1/user` — list users (admins only)
+  - `GET /api/v1/user/:id` — get a user by id (admins only)
+  - `GET /api/v1/user/:id/profile` — a user's public profile (no login needed)
+  - `PATCH /api/v1/user` — update your own profile (logged in)
+  - `PATCH /api/v1/user/:id` — update any user's profile (admins only)
+- Auth (send the token as `Authorization: Bearer <token>`)
+  - `POST /api/v1/auth/login` — log in with email and password, returns a token
+  - `POST /api/v1/auth/forgot-password` — send a password reset link
+  - `POST /api/v1/auth/reset-password` — set a new password with the reset token
+  - `GET /api/v1/auth/me` — the logged in user
+- Stories
+  - `POST /api/v1/story` — create a story (logged in, you become its author)
+  - `GET /api/v1/story?page=1&limit=20&authorId=&status=` — list stories, newest first
+  - `GET /api/v1/story/:id` — get a story
+  - `PATCH /api/v1/story/:id` — update, publish (`status: "published"`) or unpublish it (author)
+  - `DELETE /api/v1/story/:id` — delete it with its chapters, comments and files (author)
+  - `DELETE /api/v1/story/:id/draft` — throw away a published story's unpublished changes (author)
+  - `PUT /api/v1/story/:id/file` and `GET /api/v1/story/:id/file` — upload and download its `.txt` file (author)
+  - `POST /api/v1/story/:id/asset` — upload an image, returns its url (author)
+  - `DELETE /api/v1/story/:id/asset?url=<that url>` — delete one of its images (author)
+- Chapters
+  - `POST /api/v1/story/:storyId/chapter` — add a chapter, optionally with its script (author)
+  - `GET /api/v1/story/:storyId/chapter` — list the chapters in reading order
+  - `GET /api/v1/story/:storyId/chapter/:id` — one chapter with its script, characters and backgrounds
+  - `PATCH /api/v1/story/:storyId/chapter/:id` — rename it (author)
+  - `DELETE /api/v1/story/:storyId/chapter/:id` — delete it (author)
+  - `PUT /api/v1/story/:storyId/chapter/:id/script` — save its script (author)
+- Comments
+  - `POST /api/v1/story/:storyId/comment` — comment on a published story (logged in)
+  - `GET /api/v1/story/:storyId/comment?page=1&limit=20` — list a published story's comments, newest first
+  - `PATCH /api/v1/story/:storyId/comment/:commentId` — edit your own comment (logged in)
+  - `DELETE /api/v1/story/:storyId/comment/:commentId` — delete your own comment (logged in)
+
+The auth routes are rate limited per IP address, and going over the limit gets
+a 429: login allows 10 requests a minute, forgot-password 5 every 15 minutes
+(each one sends an email) and reset-password 10 every 15 minutes.
 
 Anyone can read published stories and their chapters without logging in. A
 draft and its chapters are only returned to its author: without a login it's a
@@ -166,6 +196,7 @@ posted a comment can edit or delete it.
 | Run the production build | `npm run start:prod` |
 | Run unit tests | `npm test` |
 | Run unit tests in watch mode | `npm run test:watch` |
+| Run unit tests with the debugger | `npm run test:debug` |
 | Run end-to-end tests (in-memory MongoDB, nothing to set up) | `npm run test:e2e` |
 | Run unit and end-to-end tests with one coverage report | `npm run test:cov` |
 | Lint source and tests | `npm run lint` |
@@ -192,7 +223,8 @@ a module, a controller (the routes), a service (the business logic), `dto/`
 
 ```text
 src/
-  main.ts                    Starts the app: /api prefix, v1 versioning, Swagger at /api/docs, Helmet, CORS
+  main.ts                    Starts the app: Swagger at /api/docs, Helmet, CORS, then listens on PORT
+  app.setup.ts               The /api prefix and v1 versioning, shared with the e2e tests so their urls match
   app.module.ts              Wires everything together: config, MongoDB, logging, global validation and responses
   app.controller.ts          Root greeting endpoint
   app.service.ts
@@ -201,6 +233,7 @@ src/
     dto/                     Create, update and response shapes
     enums/                   User roles
   auth/                      Login, password reset and the logged in user
+    auth-throttle.ts         How many requests each auth route allows per IP address
     dto/                     Login, forgot-password, reset-password and response shapes
     guards/                  JwtAuthGuard (needs a valid login token), OptionalJwtAuthGuard (login optional, a bad token is still a 401) and RolesGuard (needs a role from @Roles)
     decorators/              @CurrentUser, the user JwtAuthGuard found, and @Roles, the roles a route needs
@@ -249,6 +282,8 @@ test/                        End-to-end tests of the whole app, one file per fea
 docs/                        Vision statement, sprint deliverables and regression testing
 .github/workflows/ci.yml     CI: lint, format check, type check, tests with coverage, build, security audit
 .github/workflows/cd.yml     CD: after CI passes on main, deploys to Azure and smoke tests the live API
+.github/workflows/codeql.yml CodeQL security scan of the code and workflows, results in GitHub's Security tab
+.github/dependabot.yml       Weekly pull requests to update npm packages and GitHub Actions
 Dockerfile                   Container image for deployment
 ```
 
@@ -257,6 +292,7 @@ Dockerfile                   Container image for deployment
 - [Vision statement](./docs/vision.md)
 - [Sprint 0 deliverables](./docs/sprint0.md)
 - [Sprint 1 deliverables](./docs/sprint1.md)
+- [Sprint 3 deliverables](https://github.com/laradeleon/the-story-machine/blob/main/docs/sprint-3/sprint3.md) (kept in the frontend repository)
 - [Regression testing and known testing gaps](./docs/regression-testing.md)
 
 ## Group members
