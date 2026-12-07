@@ -1,3 +1,4 @@
+import { ThrottlerModule } from '@nestjs/throttler';
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import { getModelToken } from '@nestjs/mongoose';
@@ -14,6 +15,8 @@ describe('AuthController', () => {
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
+      // the ThrottlerGuard on login and the password reset routes needs this
+      imports: [ThrottlerModule.forRoot([{ limit: 10, ttl: 60_000 }])],
       controllers: [AuthController],
       providers: [
         { provide: AuthService, useValue: authService },

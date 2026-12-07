@@ -14,6 +14,8 @@ import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor.js';
 import { createValidationPipe } from './common/pipes/validation.pipe.js';
 import { createLoggerParams } from './common/logger/logger.config.js';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { TOO_MANY_REQUESTS_MESSAGE } from './auth/auth-throttle.js';
 
 @Module({
   imports: [
@@ -47,6 +49,13 @@ import { createLoggerParams } from './common/logger/logger.config.js';
           return connection;
         },
       }),
+    }),
+    // rate limiting. there's no global guard, so only the routes that use
+    // ThrottlerGuard are limited (login and the password reset ones). each of
+    // those sets its own limit with @Throttle, these are just the fallback
+    ThrottlerModule.forRoot({
+      throttlers: [{ limit: 10, ttl: 60_000 }],
+      errorMessage: TOO_MANY_REQUESTS_MESSAGE,
     }),
     UserModule,
     AuthModule,
