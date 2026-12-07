@@ -8,7 +8,10 @@ connecting authors and readers around shared storytelling.
 
 The backend is built with NestJS and TypeScript, stores its data in MongoDB and
 its files in Azure Blob Storage. All routes are under `/api/v1` and documented
-with Swagger at `/api/docs`. It currently provides:
+with Swagger at `/api/docs`, which lists every endpoint with what it takes and
+returns and lets you try them out. The live API's Swagger page is at
+**<https://comp4350-api.proudmoss-9dbb54ec.westus.azurecontainerapps.io/api/docs>**.
+It currently provides:
 
 - **Users:** registering, public profiles, and listing and updating users
   (listing every user is for admins only).
