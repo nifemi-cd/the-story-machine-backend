@@ -11,7 +11,8 @@ import {
   hashResetToken,
   RESET_TOKEN_TTL_MS,
 } from './auth.service.js';
-import { MailService, type MailMessage } from '../mail/mail.service.js';
+import { MailService } from '../mail/mail.service.js';
+import type { MailTemplates } from '../mail/mail-templates.js';
 
 const password = 'Str0ng!Pass';
 // low salt rounds so the tests stay fast, compare() works the same
@@ -22,6 +23,7 @@ describe('AuthService', () => {
   const user = {
     _id: new Types.ObjectId(),
     email: 'reader@example.com',
+    username: 'reader_1',
     passwordHash,
     tokenVersion: 3,
   };
@@ -32,14 +34,18 @@ describe('AuthService', () => {
     findOneAndUpdate: vi.fn(),
   };
   const jwtService = { signAsync: vi.fn() };
-  const mailService = { send: vi.fn() };
+  const mailService = { sendTemplate: vi.fn() };
   const config = new Map<string, string>();
 
   // returns the email that was sent and the token from its link
   function sentEmail() {
-    const message = mailService.send.mock.calls[0][0] as MailMessage;
-    const token = /\?token=([0-9a-f]+)/.exec(message.text)?.[1];
-    return { message, token };
+    const [to, template, values] = mailService.sendTemplate.mock.calls[0] as [
+      string,
+      string,
+      MailTemplates['password-reset'],
+    ];
+    const token = /\?token=([0-9a-f]+)/.exec(values.resetLink)?.[1];
+    return { to, template, values, token };
   }
 
   beforeEach(async () => {
@@ -138,10 +144,14 @@ describe('AuthService', () => {
     it('emails the user a link to the reset page', async () => {
       await service.forgotPassword(user.email);
 
-      const { message, token } = sentEmail();
-      expect(message.to).toBe(user.email);
-      expect(message.subject).toBe('Reset your Story Machine password');
-      expect(message.text).toContain(`https://app.test/reset?token=${token}`);
+      const { to, template, values, token } = sentEmail();
+      expect(to).toBe(user.email);
+      expect(template).toBe('password-reset');
+      expect(values).toEqual({
+        username: user.username,
+        resetLink: `https://app.test/reset?token=${token}`,
+        expiresInMinutes: '30',
+      });
     });
 
     it('does nothing and does not throw for an unknown email', async () => {
@@ -152,7 +162,7 @@ describe('AuthService', () => {
       await expect(
         service.forgotPassword('nobody@example.com'),
       ).resolves.toBeUndefined();
-      expect(mailService.send).not.toHaveBeenCalled();
+      expect(mailService.sendTemplate).not.toHaveBeenCalled();
     });
   });
 

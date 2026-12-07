@@ -3,14 +3,27 @@ name: CI
 on:
   pull_request:
     branches: [develop, staging, main]
+    # a pull request that only changes docs skips CI
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   # CD waits for a passing CI run on a push to main before deploying,
-  # so without this trigger nothing would ever deploy automatically
+  # so without this trigger nothing would ever deploy automatically.
+  # a push that only changes docs skips CI, so it doesn't build or deploy either
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+# CI only reads the code, so the GITHUB_TOKEN gets nothing more. the docker
+# build cache and the coverage upload use their own runner token, not this one
+permissions:
+  contents: read
 
 jobs:
   ci:
@@ -54,8 +67,10 @@ jobs:
     needs: ci
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      # third-party actions are pinned to a commit so a moved tag can't change
+      # what runs. dependabot opens prs to update them
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           push: false

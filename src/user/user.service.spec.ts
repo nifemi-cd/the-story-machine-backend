@@ -3,6 +3,7 @@ import { getModelToken } from '@nestjs/mongoose';
 import bcrypt from 'bcryptjs';
 import { Types } from 'mongoose';
 import { AppException } from '../common/exceptions/app.exception.js';
+import { MailService } from '../mail/mail.service.js';
 import { UserService } from './user.service.js';
 import { User, USERNAME_COLLATION } from './entities/user.entity.js';
 import type { CreateUserDto } from './dto/create-user.dto.js';
@@ -34,7 +35,10 @@ describe('UserService', () => {
     findByIdAndUpdate: vi.fn(),
   };
 
+  const mailService = { sendTemplate: vi.fn() };
+
   beforeEach(async () => {
+    mailService.sendTemplate.mockReset();
     emailExists = false;
     usernameExists = false;
     collation.mockReset();
@@ -59,6 +63,7 @@ describe('UserService', () => {
       providers: [
         UserService,
         { provide: getModelToken(User.name), useValue: userModel },
+        { provide: MailService, useValue: mailService },
       ],
     }).compile();
 
@@ -78,6 +83,16 @@ describe('UserService', () => {
     await expect(
       bcrypt.compare(dto.password, saved.passwordHash as string),
     ).resolves.toBe(true);
+  });
+
+  it('welcomes the new user by username, never by display name', async () => {
+    await service.create({ ...dto, displayName: 'www.example.com' });
+
+    expect(mailService.sendTemplate).toHaveBeenCalledExactlyOnceWith(
+      dto.email,
+      'welcome',
+      { username: dto.username },
+    );
   });
 
   it('keeps a provided display name', async () => {
@@ -133,6 +148,7 @@ describe('UserService', () => {
     userModel.create.mockRejectedValue(dbError);
 
     await expect(service.create({ ...dto })).rejects.toBe(dbError);
+    expect(mailService.sendTemplate).not.toHaveBeenCalled();
   });
 
   describe('findAll', () => {

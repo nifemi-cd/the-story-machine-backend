@@ -18,9 +18,10 @@ export class DialogueLine {
   @Prop({ required: true })
   name: string;
 
-  // which of the character's emotions to show, "default" if the script didn't pick one
-  @Prop({ required: true })
-  portrait: string;
+  // which of the character's emotions to show. only set on the line that
+  // names one, null means keep showing the character's last emotion
+  @Prop({ type: String, default: null })
+  portrait: string | null;
 
   @Prop({ type: ScriptTextSchema, required: true })
   text: ScriptText;
@@ -60,7 +61,8 @@ export class ChoiceOption {
 
 export const ChoiceOptionSchema = SchemaFactory.createForClass(ChoiceOption);
 
-// only one of dialogue/prose/choice/background/goto_line/end is set on each line
+// only one of dialogue/prose/choice/background/enter/exit/goto_line/end is
+// set on each line
 @Schema({ _id: false })
 export class ScriptLine {
   // same as the line's index in lines, goto_line and flags point at this
@@ -77,8 +79,17 @@ export class ScriptLine {
   @Prop({ type: [ChoiceOptionSchema], default: undefined })
   choice?: ChoiceOption[];
 
+  // the name of one of the story's backgrounds
   @Prop({ type: String })
   background?: string;
+
+  // the name of the character who comes on screen
+  @Prop({ type: String })
+  enter?: string;
+
+  // the name of the character who leaves the screen
+  @Prop({ type: String })
+  exit?: string;
 
   @Prop({ type: Number, min: 0 })
   goto_line?: number;

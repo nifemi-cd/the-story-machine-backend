@@ -1,0 +1,11 @@
+Hi {{username}},
+
+Welcome to The Story Machine! Your account is ready. Here, the reader decides what happens next.
+
+Here's what you can do:
+- Read stories and choose where they go
+- Write and publish a story of your own
+- Comment on the stories you read
+
+Happy reading,
+The Story Machine

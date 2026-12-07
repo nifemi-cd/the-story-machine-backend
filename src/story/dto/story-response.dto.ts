@@ -11,25 +11,49 @@ export class ChapterRefResponseDto {
   title: string;
 }
 
-export class EmotionResponseDto {
+// a picture and where it sits in its box, on emotions and backgrounds
+export class PictureResponseDto {
+  @ApiProperty({
+    description: "The picture's url (one of this story's images), or null",
+    type: String,
+    nullable: true,
+    example: null,
+  })
+  image: string | null;
+
+  @ApiProperty({
+    description:
+      'How far it is moved sideways, as a % of its box. 0 (centred) until the author moves it',
+    default: 0,
+    example: 0,
+  })
+  portrait_x: number;
+
+  @ApiProperty({
+    description:
+      'How far it is moved down, as a % of its box. 0 (centred) until the author moves it',
+    default: 0,
+    example: 0,
+  })
+  portrait_y: number;
+
+  @ApiProperty({
+    description:
+      'How big it is, as a % (100 = fits its box). 100 until the author zooms it',
+    default: 100,
+    example: 100,
+  })
+  zoom: number;
+}
+
+export class EmotionResponseDto extends PictureResponseDto {
   @ApiProperty({ example: 'default' })
   emotion: string;
+}
 
-  @ApiProperty({
-    description: 'Not used yet',
-    type: Number,
-    nullable: true,
-    example: null,
-  })
-  portrait_x: number | null;
-
-  @ApiProperty({
-    description: 'Not used yet',
-    type: Number,
-    nullable: true,
-    example: null,
-  })
-  portrait_y: number | null;
+export class BackgroundResponseDto extends PictureResponseDto {
+  @ApiProperty({ example: 'Cabin interior' })
+  background: string;
 }
 
 export class CharacterResponseDto {
@@ -108,6 +132,20 @@ export class StoryResponseDto {
 
   @ApiProperty({ type: [CharacterResponseDto] })
   characters: CharacterResponseDto[];
+
+  @ApiProperty({
+    description: 'Pictures background lines can switch to',
+    type: [BackgroundResponseDto],
+  })
+  backgrounds: BackgroundResponseDto[];
+
+  @ApiProperty({
+    description:
+      'Only sent to the author: true if a published story has changes that are not live yet. The author is sent the story with those changes on it, everyone else gets the live story.',
+    required: false,
+    example: false,
+  })
+  hasPendingChanges?: boolean;
 
   @ApiProperty({ example: 0 })
   likeCount: number;

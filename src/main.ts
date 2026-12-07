@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module.js';
 import { configureApp } from './app.setup.js';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -8,10 +9,16 @@ import { ApiErrorDoc } from './common/swagger/api-response.docs.js';
 
 // creates the app, sets it up and starts the server
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     // hold the startup logs until pino is set up below, otherwise they print in nest's format
     bufferLogs: true,
   });
+
+  // in azure every request comes through one proxy (container apps ingress),
+  // so without this req.ip would be the proxy's address and everyone would
+  // share one rate limit. 1 means trust only the address that proxy added,
+  // so a client can't pick its own ip by sending an X-Forwarded-For header
+  app.set('trust proxy', 1);
 
   // in its own file so the e2e tests can use the same /api/v1 setup
   configureApp(app);

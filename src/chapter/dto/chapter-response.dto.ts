@@ -4,11 +4,14 @@ import {
   getSchemaPath,
   OmitType,
 } from '@nestjs/swagger';
-import { CharacterResponseDto } from '../../story/dto/story-response.dto.js';
+import {
+  BackgroundResponseDto,
+  CharacterResponseDto,
+} from '../../story/dto/story-response.dto.js';
 import { ScriptDto } from './script.dto.js';
 
 // only for the swagger docs. snake_case because it follows the story JSON contract
-@ApiExtraModels(CharacterResponseDto)
+@ApiExtraModels(CharacterResponseDto, BackgroundResponseDto)
 export class ChapterResponseDto {
   @ApiProperty({
     description: "The story's title",
@@ -43,14 +46,23 @@ export class ChapterResponseDto {
 
   @ApiProperty({
     description:
+      "The story's backgrounds, keyed by name, so background lines can find their picture",
+    type: 'object',
+    additionalProperties: { $ref: getSchemaPath(BackgroundResponseDto) },
+  })
+  backgrounds: Record<string, BackgroundResponseDto>;
+
+  @ApiProperty({
+    description:
       "The chapter's script. Empty (no lines) until one has been saved.",
     type: ScriptDto,
   })
   story: ScriptDto;
 }
 
-// the list route leaves out the script and characters
+// the list route leaves out the script, characters and backgrounds
 export class ChapterSummaryResponseDto extends OmitType(ChapterResponseDto, [
   'characters',
+  'backgrounds',
   'story',
 ] as const) {}

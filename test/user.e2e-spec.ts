@@ -58,6 +58,18 @@ describe('Users (e2e)', () => {
   });
 
   describe('POST /api/v1/user', () => {
+    it('sends one welcome email, and none for a rejected sign up', async () => {
+      await api().post('/api/v1/user').send(ada).expect(201);
+      await api().post('/api/v1/user').send(ada).expect(409);
+
+      expect(testApp.mail.sent).toEqual([
+        expect.objectContaining({
+          to: ada.email,
+          subject: 'Welcome to The Story Machine',
+        }),
+      ]);
+    });
+
     it('registers a user without ever returning the password', async () => {
       const res = await api()
         .post('/api/v1/user')

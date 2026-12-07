@@ -1,5 +1,9 @@
 import request from 'supertest';
 import { createTestApp, type TestApp } from './support/test-app.js';
+import {
+  AUTH_THROTTLE,
+  TOO_MANY_REQUESTS_MESSAGE,
+} from '../src/auth/auth-throttle.js';
 
 describe('Auth (e2e)', () => {
   let testApp: TestApp;
@@ -140,7 +144,7 @@ describe('Auth (e2e)', () => {
         message: 'If that email is registered, a reset link has been sent',
         data: null,
       });
-      expect(testApp.mail.sent).toHaveLength(0);
+      expect(testApp.mail.lastTo('nobody@example.com')).toBeUndefined();
     });
   });
 
@@ -211,6 +215,57 @@ describe('Auth (e2e)', () => {
       expect(res.body.errors).toContainEqual(
         expect.objectContaining({ field: 'password' }),
       );
+    });
+  });
+
+  // every test request comes from the same ip, and test-app clears the counts
+  // before each test, so each test starts with the full limit
+  describe('rate limiting', () => {
+    it('blocks login with a 429 after too many attempts', async () => {
+      const { limit } = AUTH_THROTTLE.login.default;
+      for (let i = 0; i < limit; i++) {
+        await api()
+          .post('/api/v1/auth/login')
+          .send({ email: ada.email, password: 'Wr0ng!Pass2026' })
+          .expect(401);
+      }
+
+      // even the right password is blocked now
+      const res = await api()
+        .post('/api/v1/auth/login')
+        .send({ email: ada.email, password: ada.password })
+        .expect(429);
+
+      expect(res.body).toEqual({
+        success: false,
+        message: TOO_MANY_REQUESTS_MESSAGE,
+      });
+      expect(res.headers['retry-after']).toBeDefined();
+    });
+
+    it('blocks forgot-password with a 429 after too many requests', async () => {
+      const { limit } = AUTH_THROTTLE.forgotPassword.default;
+      for (let i = 0; i < limit; i++) {
+        await requestReset();
+      }
+      const sentBefore = testApp.mail.sent.length;
+
+      await api()
+        .post('/api/v1/auth/forgot-password')
+        .send({ email: ada.email })
+        .expect(429);
+      // the blocked request didn't send another email
+      expect(testApp.mail.sent).toHaveLength(sentBefore);
+    });
+
+    it('counts each route separately', async () => {
+      const { limit } = AUTH_THROTTLE.forgotPassword.default;
+      for (let i = 0; i < limit; i++) {
+        await requestReset();
+      }
+
+      // using up the reset requests doesn't stop logging in
+      await login(ada.email, ada.password);
     });
   });
 });

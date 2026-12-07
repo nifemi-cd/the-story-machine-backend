@@ -10,6 +10,7 @@ import {
   MaxLength,
   ValidateNested,
 } from 'class-validator';
+import { BackgroundDto } from './background.dto.js';
 import { CharacterDto } from './character.dto.js';
 
 // trim first so a title that's only spaces fails IsNotEmpty
@@ -52,4 +53,19 @@ export class CreateStoryDto {
   @ValidateNested({ each: true })
   @Type(() => CharacterDto)
   characters?: CharacterDto[];
+
+  @ApiPropertyOptional({
+    description:
+      'Pictures background lines can switch to. On PATCH the whole list is replaced.',
+    type: [BackgroundDto],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ArrayUnique((background: BackgroundDto) => background.background, {
+    message: 'backgrounds must have unique names',
+  })
+  @ValidateNested({ each: true })
+  @Type(() => BackgroundDto)
+  backgrounds?: BackgroundDto[];
 }

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="supported-color-schemes" content="dark" />
+    <title>{{subject}}</title>
+    <!-- the frontend's fonts. apps that don't load them (like Gmail) use Georgia
+         and Arial, and Outlook on Windows skips this since it handles it badly -->
+    <!--[if !mso]><!-->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Source+Serif+4:wght@600&display=swap" rel="stylesheet" />
+    <!--<![endif]-->
+  </head>
+  <!-- colours from the frontend: page #0d0b17, panel #16162b, card #262443,
+       borders #36344c, text #ecebf5, quiet text #9c9ab5, gold button #f2b35b.
+       tables and inline styles because many email apps ignore everything else -->
+  <body style="margin: 0; padding: 0; background-color: #0d0b17">
+    <!-- the preview shown next to the subject in the inbox, hidden in the email -->
+    <div style="display: none; max-height: 0; overflow: hidden">{{preview}}</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#0d0b17" style="background-color: #0d0b17">
+      <tr>
+        <td align="center" style="padding: 32px 16px">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#16162b" style="max-width: 560px; background-color: #16162b; border: 1px solid #36344c; border-radius: 12px; border-collapse: separate">
+            <tr>
+              <!-- the sky from the home page, fading into the panel. apps without gradients show the plain colour -->
+              <td align="center" bgcolor="#3d3b6e" style="padding: 44px 12px 40px; background-color: #3d3b6e; background-image: linear-gradient(#6462a2, #16162b); border-radius: 11px 11px 0 0">
+                <div style="font-family: 'Source Serif 4', Georgia, 'Times New Roman', serif; font-size: 32px; line-height: 1.2; font-weight: 600; color: #ffffff">The Story Machine</div>
+                <div style="padding-top: 8px; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 15px; line-height: 1.5; color: #ecebf5">Where stories come to life!</div>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding: 28px 32px 36px; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 16px; line-height: 1.6; color: #d3d1e2">
+                {{content}}
+              </td>
+            </tr>
+            <tr>
+              <td style="padding: 20px 32px; border-top: 1px solid #36344c; font-family: Inter, Arial, Helvetica, sans-serif; font-size: 13px; line-height: 1.5; color: #9c9ab5">
+                You got this email because this address has an account on The
+                Story Machine.
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>
