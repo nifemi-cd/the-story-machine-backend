@@ -109,7 +109,8 @@ export class StoryResponseDto {
   status: StoryStatus;
 
   @ApiProperty({
-    description: 'Link to the draft file in blob storage (not used yet)',
+    description:
+      "Where the story's .txt file is kept, set by PUT /story/:id/file; null until one is uploaded. The file is private, download it with GET /story/:id/file",
     type: String,
     nullable: true,
     example: null,
