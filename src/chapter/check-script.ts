@@ -1,5 +1,5 @@
 import type { FieldError } from '../common/interfaces/api-response.interface.js';
-import type { Character } from '../story/entities/story.entity.js';
+import type { Story } from '../story/entities/story.entity.js';
 import type { ScriptDto, ScriptLineDto } from './dto/script.dto.js';
 import type { ScriptLine } from './entities/script.entity.js';
 
@@ -8,9 +8,14 @@ const LINE_KINDS = [
   'prose',
   'choice',
   'background',
+  'enter',
+  'exit',
   'goto_line',
   'end',
 ] as const;
+
+// the parts of the story a script refers to by name
+export type StoryCast = Pick<Story, 'characters' | 'backgrounds'>;
 
 // returns which kinds this line has set
 // != null so that both null and undefined count as not set
@@ -21,12 +26,12 @@ function kindsOf(line: ScriptLineDto) {
 // returns a list of problems with the script, empty if it's fine
 // The DTO decorators can only check one field at a time. This checks the
 // stuff that needs the whole script or the story, like jumps landing on real
-// lines and dialogue only using characters that exist. Field names are built
-// the same way the ValidationPipe does it (lines.7.choice.1.goto_line) so
-// the frontend gets one consistent error format.
+// lines and lines only naming characters and backgrounds that exist. Field
+// names are built the same way the ValidationPipe does it
+// (lines.7.choice.1.goto_line) so the frontend gets one consistent error format.
 export function checkScript(
   script: ScriptDto,
-  characters: Character[],
+  { characters, backgrounds }: StoryCast,
 ): FieldError[] {
   const errors: FieldError[] = [];
   const fail = (field: string, message: string) =>
@@ -37,6 +42,7 @@ export function checkScript(
   const emotionsOf = new Map(
     characters.map((c) => [c.name, c.emotions.map((e) => e.emotion)]),
   );
+  const backgroundNames = new Set(backgrounds.map((b) => b.background));
 
   script.lines.forEach((line, i) => {
     const at = `lines.${i}`;
@@ -68,19 +74,34 @@ export function checkScript(
     });
 
     if (line.dialogue) {
-      const { name, portrait = 'default' } = line.dialogue;
+      const { name, portrait } = line.dialogue;
       const emotions = emotionsOf.get(name);
       if (!emotions) {
         fail(
           `${at}.dialogue.name`,
           `"${name}" is not a character in this story`,
         );
-      } else if (!emotions.includes(portrait)) {
+        // null or left out keeps their last emotion, so only a named one is checked
+      } else if (portrait != null && !emotions.includes(portrait)) {
         fail(
           `${at}.dialogue.portrait`,
           `"${portrait}" is not one of ${name}'s emotions`,
         );
       }
+    }
+
+    for (const kind of ['enter', 'exit'] as const) {
+      const name = line[kind];
+      if (name != null && !emotionsOf.has(name)) {
+        fail(`${at}.${kind}`, `"${name}" is not a character in this story`);
+      }
+    }
+
+    if (line.background != null && !backgroundNames.has(line.background)) {
+      fail(
+        `${at}.background`,
+        `"${line.background}" is not a background in this story`,
+      );
     }
   });
 
@@ -115,10 +136,16 @@ export function toStoredScript(script: ScriptDto) {
     const [kind] = kindsOf(line);
     switch (kind) {
       case 'dialogue': {
-        const { name, portrait = 'default', text } = line.dialogue!;
+        const { name, portrait, text } = line.dialogue!;
         return {
           line_id,
-          dialogue: { name, portrait, text, text_color: null },
+          // left out is the same as null: keep the last emotion
+          dialogue: {
+            name,
+            portrait: portrait ?? null,
+            text,
+            text_color: null,
+          },
         };
       }
       case 'prose':
@@ -134,6 +161,10 @@ export function toStoredScript(script: ScriptDto) {
         };
       case 'background':
         return { line_id, background: line.background };
+      case 'enter':
+        return { line_id, enter: line.enter };
+      case 'exit':
+        return { line_id, exit: line.exit };
       case 'goto_line':
         return { line_id, goto_line: line.goto_line };
       default:

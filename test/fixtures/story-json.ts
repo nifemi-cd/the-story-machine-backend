@@ -2,8 +2,10 @@
 // the format we agreed on actually works
 
 const words = (text: string) => text.split(' ');
+// no picture, centred, at 100%: what the backend fills in when they're left out
+const picture = { image: null, portrait_x: 0, portrait_y: 0, zoom: 100 };
 const emotions = (...names: string[]) =>
-  names.map((emotion) => ({ emotion, portrait_x: null, portrait_y: null }));
+  names.map((emotion) => ({ emotion, ...picture }));
 
 export const lionCharacters = [
   {
@@ -17,6 +19,19 @@ export const lionCharacters = [
     emotions: emotions('default', 'thinking', 'worried'),
   },
 ];
+
+// the backgrounds lionScript switches to
+export const lionBackgrounds = [
+  'cabin-interior.jpg',
+  'cabin-door.jpg',
+  'forest-morning.jpg',
+].map((background) => ({ background, ...picture }));
+
+// what checkScript checks the lion script against
+export const lionCast = {
+  characters: lionCharacters,
+  backgrounds: lionBackgrounds,
+};
 
 const dialogue = (name: string, portrait: string, text: string) => ({
   dialogue: { name, portrait, text: { words: words(text) }, text_color: null },
@@ -180,3 +195,5 @@ export const belugaCharacters = [
   'Lara',
   'Carsten',
 ].map((name) => ({ name, description: null, emotions: emotions('default') }));
+
+export const belugaCast = { characters: belugaCharacters, backgrounds: [] };

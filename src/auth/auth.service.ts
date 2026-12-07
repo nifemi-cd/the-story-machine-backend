@@ -107,12 +107,12 @@ export class AuthService {
       .exec();
 
     if (user) {
-      await this.mailService.send({
-        to: user.email,
-        subject: 'Reset your Story Machine password',
-        text:
-          `Use this link to choose a new password: ${this.resetUrl}?token=${token}\n\n` +
-          `It stops working in 30 minutes. If you didn't ask for this, you can ignore this email.`,
+      // not awaited, otherwise the slower reply would give away that the
+      // email is registered
+      void this.mailService.sendTemplate(user.email, 'password-reset', {
+        username: user.username,
+        resetLink: `${this.resetUrl}?token=${token}`,
+        expiresInMinutes: String(RESET_TOKEN_TTL_MS / 60_000),
       });
     }
   }

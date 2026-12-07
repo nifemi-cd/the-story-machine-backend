@@ -70,10 +70,28 @@ describe('CreateStoryDto', () => {
       'characters',
       {
         characters: [
-          { name: 'Dave', emotions: [{ emotion: 'sad', portrait_x: 3 }] },
+          { name: 'Dave', emotions: [{ emotion: 'sad', portrait_x: 101 }] },
         ],
       },
     ],
+    [
+      'characters',
+      {
+        characters: [
+          { name: 'Dave', emotions: [{ emotion: 'sad', zoom: 20 }] },
+        ],
+      },
+    ],
+    [
+      'backgrounds',
+      {
+        backgrounds: [
+          { background: 'Cabin' },
+          { background: 'Cabin', portrait_y: 5 },
+        ],
+      },
+    ],
+    ['backgrounds', { backgrounds: [{ background: '   ' }] }],
   ])('rejects an invalid %s', async (field, override) => {
     expect(
       (await errorsFor(CreateStoryDto, { ...valid, ...override })).fields,

@@ -8,6 +8,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { ResponseMessage } from '../common/decorators/response-message.decorator.js';
 import {
   ApiEnvelope,
@@ -22,6 +23,7 @@ import { LoginResponseDto } from './dto/login-response.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
 import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
+import { AUTH_THROTTLE, TOO_MANY_REQUESTS_MESSAGE } from './auth-throttle.js';
 
 @ApiTags('Auth')
 @Controller({ path: 'auth', version: '1' })
@@ -31,6 +33,8 @@ export class AuthController {
   // logs a user in and returns their token
   // 200 instead of nest's default 201 for POST since nothing gets created
   @Post('login')
+  @UseGuards(ThrottlerGuard)
+  @Throttle(AUTH_THROTTLE.login)
   @HttpCode(HttpStatus.OK)
   @ResponseMessage('Logged in')
   @ApiOperation({
@@ -41,12 +45,15 @@ export class AuthController {
   @ApiEnvelope(LoginResponseDto, { description: 'Logged in' })
   @ApiError(400, 'A field failed validation, or an unknown field was sent')
   @ApiError(401, 'Invalid email or password')
+  @ApiError(429, TOO_MANY_REQUESTS_MESSAGE)
   login(@Body() loginDto: LoginDto) {
     return this.authService.login(loginDto);
   }
 
   // sends a reset link if the email is registered
   @Post('forgot-password')
+  @UseGuards(ThrottlerGuard)
+  @Throttle(AUTH_THROTTLE.forgotPassword)
   @HttpCode(HttpStatus.OK)
   @ResponseMessage('If that email is registered, a reset link has been sent')
   @ApiOperation({
@@ -58,6 +65,7 @@ export class AuthController {
     description: 'If that email is registered, a reset link has been sent',
   })
   @ApiError(400, 'The email is not valid')
+  @ApiError(429, TOO_MANY_REQUESTS_MESSAGE)
   async forgotPassword(@Body() { email }: ForgotPasswordDto) {
     await this.authService.forgotPassword(email);
     return null;
@@ -65,6 +73,8 @@ export class AuthController {
 
   // sets a new password using the token from the reset link
   @Post('reset-password')
+  @UseGuards(ThrottlerGuard)
+  @Throttle(AUTH_THROTTLE.resetPassword)
   @HttpCode(HttpStatus.OK)
   @ResponseMessage('Password has been reset')
   @ApiOperation({
@@ -77,6 +87,7 @@ export class AuthController {
     400,
     'Reset link is invalid or has expired, or the new password is too weak',
   )
+  @ApiError(429, TOO_MANY_REQUESTS_MESSAGE)
   async resetPassword(@Body() resetPasswordDto: ResetPasswordDto) {
     await this.authService.resetPassword(resetPasswordDto);
     return null;

@@ -7,12 +7,15 @@ import { UserModule } from './user/user.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { StoryModule } from './story/story.module.js';
 import { ChapterModule } from './chapter/chapter.module.js';
+import { CommentModule } from './comment/comment.module.js';
 import { MongooseModule } from '@nestjs/mongoose';
 import { LoggerModule } from 'nestjs-pino';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor.js';
 import { createValidationPipe } from './common/pipes/validation.pipe.js';
 import { createLoggerParams } from './common/logger/logger.config.js';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { TOO_MANY_REQUESTS_MESSAGE } from './auth/auth-throttle.js';
 
 @Module({
   imports: [
@@ -47,10 +50,18 @@ import { createLoggerParams } from './common/logger/logger.config.js';
         },
       }),
     }),
+    // rate limiting. there's no global guard, so only the routes that use
+    // ThrottlerGuard are limited (login and the password reset ones). each of
+    // those sets its own limit with @Throttle, these are just the fallback
+    ThrottlerModule.forRoot({
+      throttlers: [{ limit: 10, ttl: 60_000 }],
+      errorMessage: TOO_MANY_REQUESTS_MESSAGE,
+    }),
     UserModule,
     AuthModule,
     StoryModule,
     ChapterModule,
+    CommentModule,
   ],
   controllers: [AppController],
   providers: [

@@ -7,17 +7,25 @@ shared storytelling.
 
 ## Project overview
 
-The backend is built with NestJS and TypeScript. It currently provides:
+The backend is built with NestJS and TypeScript, stores its data in MongoDB and
+its files in Azure Blob Storage. All routes are under `/api/v1` and documented
+with Swagger at `/api/docs`. It currently provides:
 
-- A root greeting endpoint.
-- A versioned user API scaffold with create, list, read, update, and delete
-  routes.
-- MongoDB connection configuration through `MONGO_URI`.
-- Helmet security headers, CORS, and Pino-based application logging.
-
-The user service is currently a scaffold: its methods return placeholder
-messages rather than persisting user records. Interactive-story features are
-part of the product vision but are not implemented in this API yet.
+- **Users:** registering, public profiles, and listing and updating users
+  (listing every user is for admins only).
+- **Auth:** logging in with a JWT, the logged in user (`/auth/me`), and
+  forgot and reset password.
+- **Stories:** creating, listing, reading, updating, publishing and deleting
+  stories. Only a story's author can change it.
+- **Story files:** uploading and downloading a story's `.txt` draft, and
+  uploading and deleting PNG, JPEG and WebP images for a story, which the
+  frontend loads straight from their Azure url.
+- **Chapters:** adding, listing, reading, renaming and deleting a story's
+  chapters, and saving a chapter's script, returned in the story JSON format.
+- **Comments:** posting, listing, editing and deleting comments on published
+  stories.
+- Helmet security headers, CORS, Pino logging, and one response format for
+  every success and error.
 
 ## Prerequisites
 
@@ -44,16 +52,38 @@ MONGO_URI = <uri>
 LOG_LEVEL = info
 AZURE_STORAGE_CONNECTION_STRING=<azure connection string>
 AZURE_STORAGE_CONTAINER=<azure container string>
+AZURE_STORAGE_ASSETS_CONTAINER=images
 JWT_SECRET=<long random string>
 JWT_EXPIRES_IN=3600
 PASSWORD_RESET_URL=http://localhost:4200/reset-password
+BREVO_API_KEY=
+BREVO_SENDER_EMAIL=
+BREVO_SENDER_NAME=The Story Machine
 ```
+
+`AZURE_STORAGE_CONTAINER` (`stories` if left out) is a private container for
+story draft files, which are only read through the API.
+`AZURE_STORAGE_ASSETS_CONTAINER` (`images` if left out) holds the images
+uploaded with `POST /api/v1/story/:id/asset` (and removed with
+`DELETE /api/v1/story/:id/asset?url=<that url>`). The API returns each image's
+blob url for the frontend to load directly, so in Azure this container needs
+its access level set to **Blob** (anyone can read a file by its url, but not
+list the container). Both containers are created on startup if they're
+missing, but the API doesn't make the images one public itself.
 
 `JWT_SECRET` is required, the server won't start without it. `JWT_EXPIRES_IN`
 is how many seconds a login lasts (1 hour if left out), and
-`PASSWORD_RESET_URL` is the frontend page the reset link points to. There's no
-email service yet, so outside production the reset link is printed in the
-server logs instead of being emailed.
+`PASSWORD_RESET_URL` is the frontend page the reset link points to.
+
+Emails (welcome, password reset and story published) are sent through
+[Brevo](https://www.brevo.com) once `BREVO_API_KEY` and `BREVO_SENDER_EMAIL`
+are set. Without them nothing is sent, and outside production the email,
+including the reset link, is printed in the server logs instead.
+`BREVO_SENDER_EMAIL` has to be a sender verified in Brevo, and
+`BREVO_SENDER_NAME` is the name shown with it (`The Story Machine` if left
+out). Brevo sends the links in emails, including the reset link, through its
+own click tracking redirect, which can't be turned off on its lower plans. An
+email that fails to send is logged as an error and never fails the request.
 
 Start the app in watch mode:
 
@@ -74,11 +104,56 @@ Routes use the `/api` prefix and URI version `v1`; for example:
 - `POST /api/v1/auth/forgot-password` — send a password reset link
 - `POST /api/v1/auth/reset-password` — set a new password with the reset token
 - `GET /api/v1/auth/me` — the logged in user (send `Authorization: Bearer <token>`)
+- `POST /api/v1/story/:storyId/comment` — comment on a published story (logged in)
+- `GET /api/v1/story/:storyId/comment?page=1&limit=20` — list a published story's comments, newest first
+- `PATCH /api/v1/story/:storyId/comment/:commentId` — edit your own comment (logged in)
+- `DELETE /api/v1/story/:storyId/comment/:commentId` — delete your own comment (logged in)
 
-Anyone can read stories and chapters without logging in. Creating a story
-needs a login, and the logged in user becomes its author. Changing a story
-(update, delete, uploading its file) or its chapters (add, rename, delete,
+Anyone can read published stories and their chapters without logging in. A
+draft and its chapters are only returned to its author: without a login it's a
+401, for another user a 403.
+`GET /api/v1/story?authorId=<your id>` lists all your own stories when you're
+logged in, add `&status=draft` for only the drafts.
+
+Changes to a **published** story are kept as unpublished changes, so readers
+keep seeing the live version until the author publishes again. `PATCH
+/api/v1/story/:id` and the chapter routes (add, rename, delete, save script)
+save into the story's draft (a separate `drafts` collection) instead of the
+live story. The author is sent the story and chapters with their changes on
+them and `hasPendingChanges: true`; everyone else gets the live version.
+`PATCH` with `status: "published"` checks every chapter script against the
+characters and backgrounds, then makes all the changes live at once in a MongoDB
+transaction, keeping new chapters' ids. `status: "draft"` applies the changes
+and unpublishes the story. `DELETE /api/v1/story/:id/draft` throws the changes
+away. A story that isn't published has no draft: its changes are saved
+straight away, since nobody else can see it.
+
+Images follow the same rule. On a published story, `DELETE
+/api/v1/story/:id/asset` doesn't delete an image the live story uses: the
+draft remembers it (`removedAssets`) and its file is only deleted once the
+story is published, so readers' images keep working. An image uploaded while
+editing (`addedAssets`) is kept when the story is published and deleted when
+the changes are thrown away, or straight away if the author deletes it before
+then.
+
+A story has `characters` (each with `emotions`) and `backgrounds`, shared by
+all its chapters. Every emotion and background has a picture: `image` (a url
+`POST /api/v1/story/:id/asset` returned for **this** story, or `null`; any other
+url is a 400), `portrait_x` and `portrait_y` (how far it's moved, -100 to 100,
+default 0) and `zoom` (50 to 300, default 100). Chapter responses send both
+keyed by name. In a script, `enter` and `exit` lines must name one of the
+story's characters and `background` lines one of its backgrounds. A dialogue
+line's `portrait` is only set where the script names an emotion; `null` means
+keep showing the character's last one.
+
+Creating a story needs a login, and the logged in user becomes its author.
+Changing a story (update, delete, uploading its file) or its chapters (add, rename, delete,
 save script) is only allowed for the story's author, anyone else gets a 403.
+Downloading a story's `.txt` file is author only too, even once it's published.
+
+Comments only work on published stories, a draft gets a 403 even for its
+author. Anyone can read them, posting needs a login, and only the user who
+posted a comment can edit or delete it.
 
 ## Common commands
 
@@ -127,34 +202,53 @@ src/
     enums/                   User roles
   auth/                      Login, password reset and the logged in user
     dto/                     Login, forgot-password, reset-password and response shapes
-    guards/                  JwtAuthGuard (needs a valid login token) and RolesGuard (needs a role from @Roles)
+    guards/                  JwtAuthGuard (needs a valid login token), OptionalJwtAuthGuard (login optional, a bad token is still a 401) and RolesGuard (needs a role from @Roles)
     decorators/              @CurrentUser, the user JwtAuthGuard found, and @Roles, the roles a route needs
-  mail/                      Sends emails for any feature (only logs them for now, no email service yet)
+  mail/                      Sends emails for any feature through Brevo (only logs them if it isn't set up)
+    mail-templates.ts        Lists each email with its subject and values, and fills in its template
+    templates/               Each email as .html and .txt with {{key}} placeholders, plus the shared layout.html
   story/                     Stories: create, list, get, update, publish and delete,
-                             plus uploading and downloading the .txt draft file
-    entities/                Story schema, with its characters and chapter order
-    dto/                     Create, update, list-query, character and response shapes
+                             plus the .txt draft file, the story's images and unpublished
+                             changes to published stories (draft.service.ts)
+    entities/                Story schema, with its characters, backgrounds, chapter order and image names,
+                             and the Draft schema for unpublished changes
+    dto/                     Create, update, list-query, character, background, picture, asset and response shapes
     enums/                   Story status (draft or published)
   chapter/                   Chapters of a story, returned in the story JSON format
     entities/                Chapter schema and the typed chapter script (lines, flags, variables)
     dto/                     Create, update, script and response shapes
-    check-script.ts          Checks a script before saving: line ids, jumps, flags and characters
-  storage/                   Saves and loads files in Azure Blob Storage
+    check-script.ts          Checks a script before saving: line ids, jumps, flags, characters and backgrounds
+  comment/                   Comments on published stories
+    entities/                Comment schema
+    dto/                     Create, update and response shapes
+  storage/                   Saves, loads and deletes files in Azure Blob Storage, in a private
+                             container for drafts and a public one for images
   common/                    Shared by every feature
     decorators/              @ResponseMessage, the message sent with a successful response
     dto/                     Pagination query (page, limit)
     exceptions/              AppException, for errors that name the fields at fault
+    files/                   Works out an image's real type from its first bytes
     filters/                 Turns every error into { success: false, message, errors }
     interceptors/            Wraps every success in { success: true, message, data }
     interfaces/              The response and error types
     logger/                  Pino logging setup
     pipes/                   Request validation and MongoDB id checking
     swagger/                 Decorators that describe responses and id params in Swagger
-test/
-  app.e2e-spec.ts            End-to-end test of the whole app (needs MongoDB)
+test/                        End-to-end tests of the whole app, one file per feature
+  app.e2e-spec.ts            The root route
+  auth.e2e-spec.ts           Login, /me, forgot and reset password
+  user.e2e-spec.ts           Users and public profiles
+  story.e2e-spec.ts          Stories, their draft file and images
+  chapter.e2e-spec.ts        Chapters and their scripts
+  draft.e2e-spec.ts          Unpublished changes to published stories, publishing and discarding them
+  comment.e2e-spec.ts        Comments on published stories
+  support/                   Starts the app with an in-memory MongoDB (a one node replica set, so
+                             transactions work) and fake storage and email,
+                             and signs up and logs in test users
   fixtures/                  Example stories from our story JSON docs, used as test data
-docs/                        Vision statement and sprint deliverables
-.github/workflows/ci.yml     CI: lint, format check, tests, build, security audit
+docs/                        Vision statement, sprint deliverables and regression testing
+.github/workflows/ci.yml     CI: lint, format check, type check, tests with coverage, build, security audit
+.github/workflows/cd.yml     CD: after CI passes on main, deploys to Azure and smoke tests the live API
 Dockerfile                   Container image for deployment
 ```
 
@@ -163,6 +257,7 @@ Dockerfile                   Container image for deployment
 - [Vision statement](./docs/vision.md)
 - [Sprint 0 deliverables](./docs/sprint0.md)
 - [Sprint 1 deliverables](./docs/sprint1.md)
+- [Regression testing and known testing gaps](./docs/regression-testing.md)
 
 ## Group members
 

@@ -22,10 +22,22 @@ describe('StorageService', () => {
     deleteIfExists: vi.fn(),
   };
   const container = {
+    url: 'https://account.blob.core.windows.net/stories',
     createIfNotExists: vi.fn(),
     getBlockBlobClient: vi.fn(() => blob),
   };
-  const client = { getContainerClient: vi.fn(() => container) };
+  // a separate container for assets, so tests can tell which one a file went to
+  const assetsContainer = {
+    url: 'https://account.blob.core.windows.net/images',
+    createIfNotExists: vi.fn(),
+    getBlockBlobClient: vi.fn(() => blob),
+  };
+  const assetsContainerNames = ['images', 'test-images'];
+  const client = {
+    getContainerClient: vi.fn((name: string) =>
+      assetsContainerNames.includes(name) ? assetsContainer : container,
+    ),
+  };
 
   // env values the service reads, change per test as needed
   let env: Record<string, string | undefined>;
@@ -67,10 +79,105 @@ describe('StorageService', () => {
       );
     });
 
-    it('creates the container on startup if it does not exist', async () => {
+    it('uses the images container for assets by default', () => {
+      new StorageService(config);
+
+      expect(client.getContainerClient).toHaveBeenCalledWith('images');
+    });
+
+    it('uses the assets container from AZURE_STORAGE_ASSETS_CONTAINER when set', () => {
+      env.AZURE_STORAGE_ASSETS_CONTAINER = 'test-images';
+
+      new StorageService(config);
+
+      expect(client.getContainerClient).toHaveBeenCalledWith('test-images');
+    });
+
+    it('creates both containers on startup if they do not exist', async () => {
       await new StorageService(config).onModuleInit();
 
       expect(container.createIfNotExists).toHaveBeenCalled();
+      expect(assetsContainer.createIfNotExists).toHaveBeenCalled();
+    });
+  });
+
+  describe('assets bucket', () => {
+    it('uploads to the assets container, not the drafts one', async () => {
+      const content = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+
+      const url = await new StorageService(config).upload(
+        'story-1/cover.png',
+        content,
+        'image/png',
+        'assets',
+      );
+
+      expect(assetsContainer.getBlockBlobClient).toHaveBeenCalledWith(
+        'story-1/cover.png',
+      );
+      expect(container.getBlockBlobClient).not.toHaveBeenCalled();
+      expect(blob.uploadData).toHaveBeenCalledWith(content, {
+        blobHTTPHeaders: { blobContentType: 'image/png' },
+      });
+      expect(url).toBe(blob.url);
+    });
+
+    it('downloads from the assets container', async () => {
+      await new StorageService(config).download('story-1/cover.png', 'assets');
+
+      expect(assetsContainer.getBlockBlobClient).toHaveBeenCalledWith(
+        'story-1/cover.png',
+      );
+      expect(container.getBlockBlobClient).not.toHaveBeenCalled();
+    });
+
+    describe('nameFromUrl', () => {
+      const images = 'https://account.blob.core.windows.net/images';
+
+      it("returns the file's name for a url in the assets container", () => {
+        expect(
+          new StorageService(config).nameFromUrl(
+            `${images}/story-1/cover.png`,
+            'assets',
+          ),
+        ).toBe('story-1/cover.png');
+      });
+
+      it('leaves out anything after a ?', () => {
+        expect(
+          new StorageService(config).nameFromUrl(
+            `${images}/story-1/cover.png?sv=2024&sig=abc`,
+            'assets',
+          ),
+        ).toBe('story-1/cover.png');
+      });
+
+      it.each([
+        [
+          'a url in the drafts container',
+          'https://account.blob.core.windows.net/stories/drafts/1.txt',
+        ],
+        [
+          'a url in another storage account',
+          'https://someone-else.blob.core.windows.net/images/story-1/cover.png',
+        ],
+        ['the container url with no file', `${images}/`],
+        ['something that is not a url', 'cover.png'],
+      ])('returns null for %s', (_label, url) => {
+        expect(new StorageService(config).nameFromUrl(url, 'assets')).toBe(
+          null,
+        );
+      });
+    });
+
+    it('deletes from the assets container', async () => {
+      await new StorageService(config).delete('story-1/cover.png', 'assets');
+
+      expect(assetsContainer.getBlockBlobClient).toHaveBeenCalledWith(
+        'story-1/cover.png',
+      );
+      expect(container.getBlockBlobClient).not.toHaveBeenCalled();
+      expect(blob.deleteIfExists).toHaveBeenCalled();
     });
   });
 
