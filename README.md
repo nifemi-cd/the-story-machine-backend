@@ -33,8 +33,13 @@ It currently provides:
 
 - Node.js 26 or newer
 - npm
-- A MongoDB instance for running the application (the app reads its connection
-  string from `MONGO_URI`)
+- A MongoDB database that runs as a **replica set**, such as MongoDB Atlas
+  (the app reads its connection string from `MONGO_URI`). Publishing a story's
+  unpublished changes uses a transaction, which MongoDB only allows on a
+  replica set, so a plain local `mongod` fails there with "Transaction numbers
+  are only allowed on a replica set member". To use a local MongoDB, start it
+  as a one node replica set (`mongod --replSet rs0`, then `rs.initiate()` in
+  `mongosh`). The tests don't need any of this, they start their own.
 
 ## Get started
 
@@ -44,23 +49,44 @@ Install dependencies:
 npm ci
 ```
 
-Create a `.env` file in the project root based on `.env.example`, then set the
-values for your local environment:
+Copy `.env.example` to `.env` in the project root and fill in the three
+required values. Everything else has a working default:
 
 ```dotenv
-PORT = <port>
-MONGO_URI = <uri>
-LOG_LEVEL = info
-AZURE_STORAGE_CONNECTION_STRING=<azure connection string>
-AZURE_STORAGE_CONTAINER=<azure container string>
-AZURE_STORAGE_ASSETS_CONTAINER=images
+# copy to .env and fill in. lines without a value are optional
+
+# required
+MONGO_URI=<mongodb connection string, e.g. from Atlas (needs a replica set, Atlas is one)>
 JWT_SECRET=<long random string>
+AZURE_STORAGE_CONNECTION_STRING=<azure storage account connection string>
+
+# server
+# the frontend's dev proxy expects the API on 4563
+PORT=4563
+# frontend urls allowed to call the API, comma separated (default http://localhost:4200)
+CORS_ORIGIN=http://localhost:4200
+LOG_LEVEL=info
+# leave unset locally. production (set in the Docker image) logs JSON and never prints emails
+# NODE_ENV=production
+
+# storage container names (these are the defaults)
+AZURE_STORAGE_CONTAINER=stories
+AZURE_STORAGE_ASSETS_CONTAINER=images
+
+# logins: how many seconds a login lasts (default 3600)
 JWT_EXPIRES_IN=3600
-PASSWORD_RESET_URL=http://localhost:4200/reset-password
+
+# emails through Brevo. without the key and sender, emails are only printed in the logs
 BREVO_API_KEY=
 BREVO_SENDER_EMAIL=
 BREVO_SENDER_NAME=The Story Machine
+PASSWORD_RESET_URL=http://localhost:4200/reset-password
 ```
+
+`MONGO_URI`, `JWT_SECRET` and `AZURE_STORAGE_CONNECTION_STRING` are required,
+the server won't start without them. `NODE_ENV=production` is set by the
+`Dockerfile`; leave it unset locally, so logs stay readable and emails are
+printed when Brevo isn't set up.
 
 `AZURE_STORAGE_CONTAINER` (`stories` if left out) is a private container for
 story draft files, which are only read through the API.
@@ -72,8 +98,7 @@ its access level set to **Blob** (anyone can read a file by its url, but not
 list the container). Both containers are created on startup if they're
 missing, but the API doesn't make the images one public itself.
 
-`JWT_SECRET` is required, the server won't start without it. `JWT_EXPIRES_IN`
-is how many seconds a login lasts (1 hour if left out), and
+`JWT_EXPIRES_IN` is how many seconds a login lasts (1 hour if left out), and
 `PASSWORD_RESET_URL` is the frontend page the reset link points to.
 
 `CORS_ORIGIN` is a comma separated list of the frontend urls allowed to call
@@ -97,8 +122,10 @@ Start the app in watch mode:
 npm run start:dev
 ```
 
-The server listens on port `3000` by default, or on the port set in `PORT`
-(the deployed container uses `PORT=4563`, the port the `Dockerfile` exposes).
+The server listens on the port set in `PORT`, or `3000` if it isn't set.
+`.env.example` sets `PORT=4563` because the frontend's local dev proxy sends
+`/api` requests to `localhost:4563`, and the deployed container uses the same
+port (the one the `Dockerfile` exposes).
 Routes use the `/api` prefix and URI version `v1`. Swagger at `/api/docs` has
 every route with its request and response shapes; in short:
 
