@@ -221,6 +221,9 @@ describe('Auth (e2e)', () => {
   // every test request comes from the same ip, and test-app clears the counts
   // before each test, so each test starts with the full limit
   describe('rate limiting', () => {
+    // 30s instead of the default 5s: each login checks the password with
+    // bcrypt, which is slow on purpose, and 10 of them can take longer than
+    // 5s on a busy CI runner
     it('blocks login with a 429 after too many attempts', async () => {
       const { limit } = AUTH_THROTTLE.login.default;
       for (let i = 0; i < limit; i++) {
@@ -241,7 +244,7 @@ describe('Auth (e2e)', () => {
         message: TOO_MANY_REQUESTS_MESSAGE,
       });
       expect(res.headers['retry-after']).toBeDefined();
-    });
+    }, 30_000);
 
     it('blocks forgot-password with a 429 after too many requests', async () => {
       const { limit } = AUTH_THROTTLE.forgotPassword.default;
