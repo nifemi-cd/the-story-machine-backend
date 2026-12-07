@@ -48,7 +48,7 @@ export class ChapterController {
   @ApiOperation({
     summary: 'Add a chapter',
     description:
-      "Adds the chapter to the end of the story's chapterOrder. Send its script as story now, or later through PUT .../script; it is checked the same way. Only the story's author can do this.",
+      "Adds the chapter to the end of the story's chapterOrder. Send its script as story now, or later through PUT .../script; it is checked the same way. Only the story's author can do this. On a published story the change goes into its unpublished changes, so readers keep seeing the live chapters until the story is published again.",
   })
   @ApiEnvelope(ChapterResponseDto, {
     status: 201,
@@ -77,7 +77,7 @@ export class ChapterController {
   @ApiOperation({
     summary: "List a story's chapters",
     description:
-      "In reading order. Each chapter's story and the characters are left out; get a single chapter for those. Login is optional, but a draft's chapters are only returned to its author.",
+      "In reading order. Each chapter's story, characters and backgrounds are left out; get a single chapter for those. Login is optional, but a draft's chapters are only returned to its author.",
   })
   @ApiEnvelope(ChapterSummaryResponseDto, {
     description: 'Chapters fetched',
@@ -105,7 +105,7 @@ export class ChapterController {
   @ApiOperation({
     summary: 'Get a chapter by id',
     description:
-      "The story JSON contract: the story's title, author and characters around this chapter's script. Login is optional, but a draft's chapters are only returned to its author.",
+      "The story JSON contract: the story's title, author, characters and backgrounds (keyed by name) around this chapter's script. Login is optional, but a draft's chapters are only returned to its author. The author of a published story gets the chapter with their unpublished changes.",
   })
   @ApiObjectIdParam('Chapter')
   @ApiEnvelope(ChapterResponseDto, { description: 'Chapter fetched' })
@@ -132,7 +132,7 @@ export class ChapterController {
   @ApiOperation({
     summary: 'Update a chapter',
     description:
-      "Send only the fields to change. Only the story's author can do this.",
+      "Send only the fields to change. Only the story's author can do this. On a published story the change goes into its unpublished changes, so readers keep seeing the live chapters until the story is published again.",
   })
   @ApiObjectIdParam('Chapter')
   @ApiEnvelope(ChapterResponseDto, { description: 'Chapter updated' })
@@ -157,7 +157,7 @@ export class ChapterController {
   @ApiOperation({
     summary: 'Delete a chapter',
     description:
-      "Permanently deletes the chapter and removes it from the story's chapterOrder; later chapters move up one place. This cannot be undone. Only the story's author can do this.",
+      "Deletes the chapter and removes it from the story's chapterOrder; later chapters move up one place. Only the story's author can do this. On a story that is not published this is permanent. On a published story the chapter is only taken out of the unpublished changes: readers keep it until the story is published again, and discarding the changes brings it back.",
   })
   @ApiObjectIdParam('Chapter')
   @ApiEnvelope(null, { description: 'Chapter deleted' })
@@ -182,7 +182,7 @@ export class ChapterController {
     summary: "Save a chapter's script",
     description:
       'Replaces the whole script with the JSON the frontend parser produced. ' +
-      "Besides its shape, the script is checked against the story: line ids match positions, every goto_line and flag points to a real line, and dialogue uses the story's characters and their emotions. Only the story's author can do this.",
+      "Besides its shape, the script is checked against the story: line ids match positions, every goto_line and flag points to a real line, dialogue uses the story's characters and their emotions (a null portrait keeps the last emotion), enter and exit name one of its characters, and background names one of its backgrounds. Only the story's author can do this. On a published story the change goes into its unpublished changes, so readers keep seeing the live chapters until the story is published again.",
   })
   @ApiObjectIdParam('Chapter')
   @ApiEnvelope(ChapterResponseDto, { description: 'Script saved' })
