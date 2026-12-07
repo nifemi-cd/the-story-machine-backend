@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [develop, staging, main]
   push:
-    branches: [develop, main]
+    branches: [develop, staging, main]
   # every monday so new CodeQL rules also get checked against code that hasnt changed
   schedule:
     - cron: '0 6 * * 1'
