@@ -80,7 +80,7 @@ export class StoryController {
   @ApiOperation({
     summary: 'List stories',
     description:
-      'Newest stories first. Filter by author and/or status. Login is optional: without it only published stories are listed. To list your own drafts, log in and send your own id as authorId with status=draft, or leave status out to get all your stories(published and drafts).',
+      'Newest stories first. Filter by author and/or status. Login is optional: without it only published stories are listed. To list your own drafts, log in and send your own id as authorId with status=draft, or leave status out to get all your stories (published and drafts).',
   })
   @ApiEnvelope(StoryResponseDto, {
     description: 'Stories fetched',
@@ -104,7 +104,7 @@ export class StoryController {
   @ApiOperation({
     summary: 'Get a story by id',
     description:
-      'Published stories are public. A draft is only returned to its author.',
+      'Published stories are public. A draft is only returned to its author. The author of a published story gets it with their unpublished changes and hasPendingChanges; everyone else gets the live version.',
   })
   @ApiObjectIdParam('Story')
   @ApiEnvelope(StoryResponseDto, { description: 'Story fetched' })
@@ -133,7 +133,7 @@ export class StoryController {
       'Send only the fields to change. Only the author can do this. ' +
       'A story that is not published is changed straight away. ' +
       'On a published story the changes are saved as unpublished changes (hasPendingChanges): readers keep seeing the live story until it is published again. Chapter changes on a published story work the same way. ' +
-      'status "published" first checks every chapter script against the characters, then makes the story live (with any unpublished changes); the first time it also emails the author. ' +
+      'status "published" first checks every chapter script against the characters and backgrounds, then makes the story live (with any unpublished changes); when a story that was not published is published, it also emails the author. ' +
       'status "draft" unpublishes it, and any unpublished changes are applied since nobody else can see it after that. ' +
       'The response is the story as the author sees it, including unpublished changes.',
   })
@@ -141,7 +141,7 @@ export class StoryController {
   @ApiEnvelope(StoryResponseDto, { description: 'Story updated' })
   @ApiError(
     400,
-    "Invalid id, a field failed validation, or publishing would leave a chapter's script using a character the story doesn't have",
+    "Invalid id, a field failed validation, an image isn't one uploaded to this story, or publishing would leave a chapter's script using a character or background the story doesn't have",
   )
   @ApiError(401, 'Login required')
   @ApiError(403, 'Only the author can change this story')
@@ -162,7 +162,7 @@ export class StoryController {
   @ApiOperation({
     summary: 'Delete a story',
     description:
-      'Permanently deletes the story and all of its chapters and comments. This cannot be undone. Only the author can do this.',
+      'Permanently deletes the story with all of its chapters, comments, unpublished changes, .txt file and images. This cannot be undone. Only the author can do this.',
   })
   @ApiObjectIdParam('Story')
   @ApiEnvelope(null, { description: 'Story deleted' })
@@ -214,7 +214,7 @@ export class StoryController {
   @ApiOperation({
     summary: 'Upload the story file',
     description:
-      'Saves a plain text (.txt) file of up to 10 MB as the story draft, replacing any earlier file. Only the author can do this.',
+      "Saves a plain text (.txt) file of up to 10 MB as the story's file, replacing any earlier one. Only the author can do this.",
   })
   @ApiObjectIdParam('Story')
   @ApiConsumes('multipart/form-data')

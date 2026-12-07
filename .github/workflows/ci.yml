@@ -1,12 +1,11 @@
 name: CI
 
 on:
+  # every pull request runs CI, docs only ones too. the ruleset requires the
+  # ci and docker checks, and github leaves a required check from a skipped
+  # workflow pending forever, so a paths-ignore here would block docs prs
   pull_request:
     branches: [develop, staging, main]
-    # a pull request that only changes docs skips CI
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
   # CD waits for a passing CI run on a push to main before deploying,
   # so without this trigger nothing would ever deploy automatically.
   # a push that only changes docs skips CI, so it doesn't build or deploy either
