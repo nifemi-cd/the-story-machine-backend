@@ -4,7 +4,7 @@ name: CodeQL
 # results go to the Security tab under Code scanning in GitHub, show up on pull requests and are written on each run's summary page
 on:
   pull_request:
-    branches: [develop, main]
+    branches: [develop, staging, main]
   push:
     branches: [develop, main]
   # every monday so new CodeQL rules also get checked against code that hasnt changed
